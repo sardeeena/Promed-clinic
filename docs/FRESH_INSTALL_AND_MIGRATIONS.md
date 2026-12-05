@@ -23,19 +23,25 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 ## 2. Fresh Installation Steps (Local & Staging/Production)
 1. **Install Dependencies & Verify Local Postgres Suite**:
    ```bash
-   npm ci
-   npm run typecheck
-   npm run lint
-   npm test
-   npm run build
+   bun install --frozen-lockfile
+   bun run typecheck
+   bun run lint
+   bun run test
+   bun run build
    ```
-   (`npm test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0007` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
-2. **Apply Schema to a Dedicated Supabase Project (with Approval)**:
+   (`bun run test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0007` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
+2. **Apply Schema to a Dedicated Supabase Project (only after explicit approval and a verified backup)**:
    ```bash
+   supabase --version
+   supabase --help
    supabase link --project-ref <PROMED_PROJECT_REF>
+   supabase migration list --linked
    supabase db push --linked
+   supabase migration list --linked
    # Seed baseline non-PHI clinic configuration (branches, roles, permissions, 6 specialties, default duty slots, FAQs, articles):
-   psql "$SUPABASE_DB_URL" -f supabase/seed.sql
+   # Apply the reviewed non-PHI seed only to the verified Promed project.
+   # Use the installed Supabase CLI's documented SQL execution method or a
+   # protected direct PostgreSQL connection; never put a DB URL in .env.example.
    ```
 3. **Configure Supabase Auth Settings**:
    - Enable Email + Password provider and TOTP MFA in Supabase Auth (`supabase/config.toml` reflects recommended defaults).
@@ -70,3 +76,33 @@ Before deleting legacy SQLite artifacts (`data/promed.db`, `-shm`, `-wal`), a no
   1. Never migrate `scrypt` hashes directly into `auth.users` or weaken password checks; create `auth.users` entries via `supabase.auth.admin.createUser` with temporary high-entropy secrets and `email_confirm: true`.
   2. Trigger `supabase.auth.admin.generateLink({ type: 'recovery', email })` (or `/portal/login` password reset) so each imported user sets a fresh password under Supabase Auth + re-enrolls TOTP MFA.
   3. Reconcile exact row counts, foreign keys, SHA-256 attachment checksums in Private Storage, and RLS isolation on staging before any production cutover.
+
+
+---
+
+## 5. CI package manager and reproducible verification
+
+The repository contains `bun.lock`, not `package-lock.json`. GitHub Actions therefore installs Bun and runs `bun install --frozen-lockfile`. Do not configure npm dependency caching or run `npm ci` unless an npm lockfile is intentionally added and maintained.
+
+CI runs locked dependency installation, static security checks, TypeScript, ESLint, the domain/PGlite PostgreSQL migration and RLS tests, the Next.js production build, then a local production-server Playwright smoke test.
+
+The Playwright smoke suite checks route responses and uncaught page errors for the homepage, appointments, doctors, insurance, patient portal and staff login. It is not a substitute for authenticated role-isolation tests, complete clinical workflow acceptance or live integration tests.
+
+## 6. Environment variable safety
+
+`.env.example` contains placeholders only. Configure real values in ignored `.env.local` or the hosting/GitHub environment secret manager.
+
+- `APP_URL` and `NEXT_PUBLIC_APP_URL` must match the exact deployed origin.
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` belong to the dedicated Promed project.
+- `SUPABASE_SECRET_KEY` is server-only and must never be prefixed with `NEXT_PUBLIC_`.
+- SMTP values remain blank until a sender domain and relay are verified. `SMTP_SECURE=false` is the usual STARTTLS setting for port 587; use `true` for implicit TLS on port 465.
+- WhatsApp requires both `WHATSAPP_CLOUD_API_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`.
+- GitHub migration workflow secrets (`SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_PROJECT_REF`) belong in GitHub Actions environment secrets, not in this file.
+
+Do not configure a Promed remote project until its dedicated project reference and ownership have been verified.
+
+## 7. Historical SQLite artifact review — unresolved
+
+The initial repository commit contains `data/promed.db`, `data/promed.db-shm` and `data/promed.db-wal`. The current working tree excludes these files, but ordinary deletion does not remove historical Git blobs. A previous readiness report asserted that the files were empty of PHI/PII; that assertion has not been independently re-verified from the binary artifacts in this audit.
+
+Before production approval, inspect the original files in a controlled environment. If sensitive data is found, assess exposure, rotate affected credentials and coordinate a Git-history purge with collaborators. Do not rewrite shared Git history without a reviewed recovery plan.
