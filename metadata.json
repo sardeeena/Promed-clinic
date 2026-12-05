@@ -1,0 +1,6 @@
+{
+  "name": "Promed Clinics — عيادات بروميد التخصصية",
+  "description": "Bilingual medical clinic website, appointment booking, electronic medical records, billing, and international insurance management platform for Promed Clinics in Hurghada, Red Sea, Egypt.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

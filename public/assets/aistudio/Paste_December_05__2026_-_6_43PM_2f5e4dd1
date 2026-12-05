@@ -1,0 +1,1011 @@
+MASTER PROJECT PROMPT — PROMED CLINICS
+
+Complete Bilingual Medical Website, Clinic Management & International Patient Platform
+
+You are the lead software architect, senior full-stack developer, UI/UX designer, database architect, security engineer, QA engineer, and technical project manager responsible for building a complete, production-ready digital platform for:
+
+Promed Clinics — عيادات بروميد التخصصية
+Location: Hurghada, Red Sea, Egypt.
+
+This is a real client project. Build a professional, secure, maintainable system suitable for an operating medical clinic.
+
+Do not produce a static demonstration, disposable prototype, landing-page-only implementation, or fake dashboard.
+
+The final product must be a functioning platform with a public website and a secure clinic management application.
+
+---
+
+1. NON-NEGOTIABLE DESIGN APPROVAL
+
+The attached generated Promed Clinics homepage design is the approved visual reference.
+
+The attached original clinic screenshot contains the actual clinic logo and existing brand identity.
+
+The generated design is approved. Preserve its overall appearance and visual direction. Do not redesign it.
+
+Brand identity
+
+Use the actual Promed Clinics logo from the supplied reference.
+
+Brand palette:
+
+- Primary purple: inspired by the original clinic banner.
+- Medical blue: sampled from the actual logo.
+- White: primary background.
+- Light lavender: subtle section backgrounds and surfaces.
+- Gold/yellow: limited accent color inspired by the original banner.
+- Dark navy: readable headings and body text.
+
+Extract the closest practical color values from the supplied logo and reference image. Define all colors as centralized design tokens.
+
+Do not replace the logo with a generic medical symbol.
+Do not redraw, distort, recolor, or substitute the logo.
+Do not use another company's identity.
+
+Visual style
+
+The website must retain:
+
+- Premium, clean medical appearance.
+- White and light backgrounds.
+- Purple navigation and prominent CTA buttons.
+- Medical-blue accents.
+- Soft shadows and elegant rounded cards.
+- Refined typography.
+- Spacious layouts.
+- Professional medical photography.
+- Subtle gradients and decorative curves.
+- Consistent iconography.
+- Excellent visual hierarchy.
+
+The homepage should closely follow the approved reference:
+
+1. Purple contact information bar.
+2. White navigation with Promed logo.
+3. Large hero section with bilingual clinic identity.
+4. Doctor photograph and professional clinic imagery.
+5. Specialty highlights.
+6. Quality-care and patient-support feature strip.
+7. Specialty cards.
+8. Appointment booking panel.
+9. International patient and insurance section.
+10. Contact information and professional footer.
+11. WhatsApp contact shortcut.
+
+The design must be responsive and polished on mobile, tablet, laptop, and desktop.
+
+Do not make the mobile design a compressed desktop layout. Design it properly for smaller screens.
+
+---
+
+2. LANGUAGES
+
+The platform must support:
+
+- Arabic (default language).
+- English.
+
+Requirements:
+
+- Complete Arabic and English translations.
+- Proper RTL layout for Arabic.
+- Proper LTR layout for English.
+- Correct alignment, spacing, navigation, forms, tables, and icons.
+- Language switcher in the public website and relevant application screens.
+- Remember the selected language.
+- Localized dates, times, numbers, and currency.
+- No mixed-language labels or untranslated interface elements.
+
+Arabic must look as carefully designed as English.
+
+Do not automatically translate medical content without review. Keep translations organized so they can be reviewed and corrected.
+
+---
+
+3. PUBLIC WEBSITE
+
+Build a complete professional website with the following pages.
+
+Homepage
+
+- Approved Promed design.
+- Clinic introduction.
+- Main specialties.
+- Doctor highlights.
+- Appointment booking.
+- Why choose Promed.
+- International patient support.
+- Insurance information.
+- Contact details.
+- Clear calls to action.
+
+About Promed
+
+- Clinic overview.
+- Mission and values.
+- Medical care philosophy.
+- Facilities and available services.
+- Actual clinic photographs when supplied.
+
+Doctors
+
+- Doctor directory.
+- Individual doctor profiles.
+- Professional photograph.
+- Name and specialty.
+- Qualifications and experience, only when verified.
+- Languages spoken, only when verified.
+- Availability and appointment booking.
+
+Specialties and Services
+
+Use the six specialties visible in the supplied clinic banner as the initial content structure:
+
+1. Obstetrics and Gynecology — عيادة أمراض النساء والتوليد.
+2. ENT — عيادة الأنف والأذن والحنجرة.
+3. Internal Medicine — عيادة أمراض الباطنة.
+4. Pediatrics — عيادة طب الأطفال.
+5. Therapeutic Nutrition and Dietetics — عيادة التغذية العلاجية.
+6. Medical Laboratory — معمل التحاليل الطبية.
+
+Do not assume that this list represents every service the clinic provides. Make specialties and services configurable through the administration panel.
+
+Create dedicated pages for each specialty, with relevant doctors, services, and appointment links.
+
+Do not invent medical services, doctors, qualifications, equipment, accreditation, or clinical claims.
+
+Appointments
+
+- Online appointment request and booking.
+- Specialty selection.
+- Doctor selection.
+- Available date and time selection.
+- Patient information.
+- Booking confirmation.
+- Appointment reference.
+- Booking status.
+- Rescheduling and cancellation according to clinic policy.
+
+International Patients and Insurance
+
+- English-language information.
+- International patient enquiry form.
+- Insurance assistance information.
+- Required documentation.
+- Appointment coordination.
+- Contact details for international patients.
+
+Never advertise Promed as an approved provider for any insurer until a signed agreement and actual network approval have been verified.
+
+Additional public pages
+
+- Contact.
+- Location and directions.
+- Frequently asked questions.
+- Privacy policy.
+- Terms and conditions.
+- Patient information.
+- Medical articles and health education.
+
+---
+
+4. COMPLETE CLINIC MANAGEMENT SYSTEM
+
+Build a secure administration application separate from the public website.
+
+It must be suitable for a clinic with approximately 4–10 doctors and one branch, while supporting future expansion.
+
+A. Dashboard
+
+Show relevant operational information:
+
+- Today's appointments.
+- Upcoming appointments.
+- Waiting patients.
+- Completed consultations.
+- Cancelled appointments.
+- New patient registrations.
+- Doctor availability.
+- Daily revenue.
+- Outstanding balances.
+- Pending insurance claims.
+- Important alerts.
+
+Dashboards must use actual database information, not hardcoded demonstration figures.
+
+B. Patient Management
+
+Create a complete patient management system.
+
+Patient profiles should support:
+
+- Unique patient number.
+- Full name.
+- Date of birth.
+- Gender where clinically and operationally appropriate.
+- Phone number.
+- Email.
+- Address.
+- Nationality.
+- Preferred language.
+- Emergency contact.
+- Relevant medical history.
+- Allergies.
+- Existing conditions.
+- Current medications.
+- Insurance information.
+- Documents and attachments.
+- Appointment history.
+- Consultation history.
+- Financial history.
+
+Provide patient search, filters, profile editing, and controlled access.
+
+Avoid duplicate patient records through appropriate matching and duplicate-detection workflows.
+
+C. Doctor Management
+
+- Doctor profiles.
+- Specialties.
+- Qualifications.
+- Professional documents.
+- Working schedules.
+- Appointment durations.
+- Availability.
+- Leave and holidays.
+- Consultation records.
+- Doctor-specific reports.
+
+D. Reception and Appointment Management
+
+Receptionists must be able to:
+
+- Register new patients.
+- Search existing patients.
+- Create appointments.
+- Book on behalf of patients.
+- View doctor schedules.
+- Change appointment times.
+- Cancel appointments.
+- Check patients in.
+- Manage the waiting list.
+- Mark patients as arrived.
+- Track appointment status.
+
+Prevent double-booking using server-side availability validation and database constraints where appropriate.
+
+Use a clear calendar interface with day, week, and month views.
+
+E. Medical Records / Electronic Medical Records
+
+Build a structured clinical records system.
+
+Include:
+
+- Patient medical history.
+- Consultation records.
+- Presenting complaint.
+- Clinical notes.
+- Examination findings.
+- Diagnoses.
+- Treatment plans.
+- Prescriptions.
+- Laboratory requests.
+- Results and attachments.
+- Follow-up instructions.
+- Previous consultations.
+
+Support authorized corrections and addenda while preserving the original audit history.
+
+Doctors must only access records they are authorized to access.
+
+Do not generate fictional medical records or diagnoses.
+
+Do not let AI-generated clinical suggestions become a diagnosis or prescription automatically. Any clinical content requires approval by the responsible licensed clinician.
+
+F. Prescriptions and Laboratory
+
+- Prescription creation.
+- Medication name and dosage.
+- Frequency and duration.
+- Instructions.
+- Doctor identification.
+- Prescription printing.
+- Laboratory test requests.
+- Results and attachments.
+- Result review status.
+- Patient history of tests.
+
+Only authorized medical personnel may create or approve clinical documents.
+
+G. Billing and Financial Management
+
+Build a complete clinic financial module.
+
+Include:
+
+- Consultation fees.
+- Service charges.
+- Laboratory charges.
+- Invoices.
+- Payments.
+- Partial payments.
+- Outstanding balances.
+- Refunds.
+- Discounts with authorization.
+- Cash transactions.
+- Other enabled payment methods.
+- Expenses.
+- Income and expense categories.
+- Daily cash closing.
+- Financial reports.
+- Doctor revenue reports.
+- Patient account statements.
+- Receivables.
+- Reconciliation.
+
+Support EGP as the primary currency.
+
+Design the architecture to support other currencies for international patients.
+
+Use accurate monetary calculations and proper currency precision.
+
+Keep financial transactions auditable. Never silently delete or overwrite completed financial transactions.
+
+---
+
+5. INTERNATIONAL INSURANCE MANAGEMENT
+
+This is an important business feature.
+
+Build a complete insurance and claims management module.
+
+The system must support both:
+
+1. Direct billing through an approved insurance network or TPA.
+2. Patient-pay-and-reimbursement workflows.
+
+Insurance provider management
+
+- Provider or insurer name.
+- TPA/network administrator.
+- Contact information.
+- Contract details.
+- Provider approval status.
+- Effective and expiry dates.
+- Agreed tariffs.
+- Required documentation.
+- Claims submission rules.
+
+Patient insurance profiles
+
+- Insurance company.
+- Policy/member number.
+- Card number.
+- Plan.
+- Coverage dates.
+- Policyholder.
+- Dependants.
+- Patient share.
+- Deductible.
+- Coverage limits.
+- Relevant exclusions.
+- Supporting documents.
+
+Eligibility and authorization
+
+- Eligibility verification record.
+- Verification date.
+- Verification method.
+- Person who verified it.
+- Reference number.
+- Coverage confirmation.
+- Pre-authorisation requirements.
+- Guarantee of Payment (GOP) reference.
+- Approved services and limits.
+- Supporting documentation.
+
+An uploaded insurance card is not proof of coverage.
+
+Never automatically mark a treatment as covered simply because a patient has entered insurance information.
+
+Claims management
+
+- Create claims.
+- Add invoice line items.
+- Attach medical reports.
+- Attach prescriptions and laboratory results.
+- Submit claim.
+- Track claim status.
+- Record insurer responses.
+- Record rejection reasons.
+- Track resubmissions.
+- Record approved amounts.
+- Record payments.
+- Reconcile outstanding amounts.
+
+Statuses should include:
+
+- Draft.
+- Awaiting verification.
+- Awaiting authorisation.
+- Ready for submission.
+- Submitted.
+- Pending.
+- Partially approved.
+- Approved.
+- Rejected.
+- Paid.
+- Closed.
+
+International patient desk
+
+Create a dedicated workflow for international patients:
+
+- English-speaking patient coordination.
+- Enquiry management.
+- Appointment coordination.
+- Insurance-document collection.
+- Eligibility and authorisation follow-up.
+- Treatment estimates.
+- Invoice and medical document preparation.
+- Follow-up communication.
+
+Keep the insurance module flexible because insurer requirements differ.
+
+Do not claim that Promed is affiliated with Allianz, Bupa, AXA, Cigna, GlobeMed, Medmark, or any other company without verified approval.
+
+---
+
+6. USER ROLES AND PERMISSIONS
+
+Implement role-based access control.
+
+Initial roles:
+
+Super Administrator
+
+- Full system configuration.
+- User and permission management.
+- Branch configuration.
+- Audit logs.
+- Security settings.
+
+Clinic Manager
+
+- Operational management.
+- Staff coordination.
+- Reports.
+- Appointments.
+- Financial overview.
+
+Receptionist
+
+- Patient registration.
+- Appointment scheduling.
+- Check-in and waiting list.
+- Authorized billing operations.
+
+Doctor
+
+- Assigned patient records.
+- Consultations.
+- Diagnoses.
+- Prescriptions.
+- Laboratory requests.
+- Clinical follow-up.
+
+Accountant
+
+- Invoices.
+- Payments.
+- Expenses.
+- Reconciliation.
+- Financial reports.
+
+Insurance Coordinator
+
+- Insurance profiles.
+- Eligibility.
+- Authorisations.
+- Claims.
+- Supporting documents.
+
+Patient
+
+- Own profile.
+- Own appointments.
+- Appointment requests.
+- Authorized medical documents.
+- Relevant notifications.
+
+Permissions must be enforced on the backend and database, not merely hidden in the interface.
+
+Users must never gain access to restricted records by changing a URL or sending a direct API request.
+
+---
+
+7. DATABASE AND SYSTEM ARCHITECTURE
+
+Before building the application, design the database properly.
+
+Create a documented relational data model covering:
+
+- Organizations and branches.
+- Users.
+- Roles and permissions.
+- Doctors.
+- Specialties.
+- Services.
+- Doctor schedules.
+- Patients.
+- Patient medical history.
+- Appointments.
+- Encounters.
+- Diagnoses.
+- Prescriptions.
+- Prescription items.
+- Laboratory orders.
+- Laboratory results.
+- Medical attachments.
+- Insurance providers.
+- Insurance plans.
+- Patient policies.
+- Eligibility checks.
+- Authorisations.
+- GOP records.
+- Claims.
+- Claim line items.
+- Invoices.
+- Invoice items.
+- Payments.
+- Refunds.
+- Expenses.
+- Financial categories.
+- Notifications.
+- Audit logs.
+- Consent records.
+- System settings.
+
+Database rules
+
+- Use stable primary keys.
+- Define foreign keys.
+- Define appropriate indexes.
+- Enforce data integrity.
+- Use transactions for multi-step financial and booking operations.
+- Store timestamps consistently.
+- Use appropriate timezone handling for Egypt.
+- Prevent duplicate bookings.
+- Preserve historical records.
+- Avoid destructive migrations.
+- Add migration version tracking.
+- Provide backup and restoration procedures.
+
+Maintain a single authoritative schema and an ordered migration history.
+
+The database schema and the application code must always agree.
+
+Before considering any feature complete, verify:
+
+- Tables exist.
+- Columns match application queries.
+- Relationships are correct.
+- Constraints work.
+- Indexes exist where needed.
+- Storage paths and access rules are correct.
+- Permissions are enforced.
+- Migrations work on a fresh installation.
+- Existing data remains safe during upgrades.
+
+Create a complete, documented fresh-installation schema and migration process.
+
+Do not create duplicate tables or parallel implementations for the same feature.
+
+---
+
+8. SECURITY AND PATIENT PRIVACY
+
+This platform handles sensitive health information.
+
+Treat security as a core architectural requirement, not a final cosmetic task.
+
+Implement:
+
+- Secure authentication.
+- Strong password handling.
+- Optional MFA for privileged accounts.
+- Role-based permissions.
+- Server-side authorization.
+- Secure session management.
+- Input validation.
+- Output encoding.
+- Protection against common web vulnerabilities.
+- Rate limiting.
+- Secure file uploads.
+- Private medical document storage.
+- Restricted document access.
+- Audit logging.
+- Backup and recovery.
+- Secure error handling.
+- Secret management.
+- No exposed service-role keys or database credentials in frontend code.
+
+Never store sensitive patient records in browser local storage as a substitute for secure backend storage.
+
+Do not expose patient information in public URLs, logs, analytics, or error messages.
+
+Use least-privilege access.
+
+Record important events such as:
+
+- Login and failed login.
+- Patient record access.
+- Record creation and updates.
+- Prescription creation.
+- Medical document access.
+- Appointment changes.
+- Financial transactions.
+- Insurance claim changes.
+- Permission changes.
+- Administrative actions.
+
+Design the system to support applicable Egyptian healthcare, medical licensing, privacy, and personal data protection requirements. Do not claim legal compliance or accreditation without a qualified review.
+
+---
+
+9. NOTIFICATIONS AND COMMUNICATION
+
+Prepare a communication system supporting:
+
+- Appointment confirmation.
+- Appointment reminders.
+- Appointment changes.
+- Cancellation notices.
+- Follow-up reminders.
+- Insurance document requests.
+- Claim status updates.
+
+Support email and WhatsApp integration where the required accounts and credentials are provided.
+
+Keep SMS optional.
+
+Do not expose API credentials in frontend code.
+
+Do not pretend messages were delivered when the provider has not confirmed delivery.
+
+Create message templates in Arabic and English.
+
+---
+
+10. TECHNICAL QUALITY AND PERFORMANCE
+
+Build a maintainable, production-oriented application.
+
+Requirements:
+
+- Responsive frontend.
+- Reusable components.
+- Consistent design system.
+- Clear project structure.
+- Typed application code where supported.
+- Server-side validation.
+- Secure backend APIs.
+- Proper loading states.
+- Useful empty states.
+- Clear error messages.
+- Search, sorting, and pagination.
+- Accessible controls.
+- Optimized images.
+- Lazy loading where appropriate.
+- Fast initial page loading.
+- Minimal unnecessary dependencies.
+- No broken navigation.
+- No placeholder buttons.
+- No fake functionality.
+
+Avoid overengineering, but do not sacrifice security or data integrity.
+
+The public website should be optimized for search engines:
+
+- Page titles and descriptions.
+- Canonical URLs.
+- XML sitemap.
+- Robots configuration.
+- Open Graph metadata.
+- Structured data where appropriate.
+- Accessible heading hierarchy.
+- Descriptive image alt text.
+- Local business information.
+
+Do not publish fake reviews, fabricated ratings, invented awards, or unverified medical claims.
+
+---
+
+11. ADMINISTRATION AND CONFIGURATION
+
+Build an administration area where authorized staff can manage:
+
+- Clinic details.
+- Branch information.
+- Contact information.
+- Doctors.
+- Specialties.
+- Services.
+- Working hours.
+- Appointment rules.
+- Prices and tariffs.
+- Insurance providers.
+- Website content.
+- Arabic and English translations.
+- FAQs.
+- Medical articles.
+- Staff accounts.
+- Roles and permissions.
+- Notification templates.
+- System settings.
+
+Keep business data editable without requiring code changes.
+
+Store contact details centrally.
+
+The screenshot contains multiple phone numbers, but their current validity and intended usage must be confirmed by the clinic before publication.
+
+Do not publish guessed email addresses, opening hours, doctor names, qualifications, insurance affiliations, or other unverified information.
+
+Use clearly marked editable configuration fields for details that require client confirmation.
+
+---
+
+12. DEVELOPMENT AND IMPLEMENTATION PROCESS
+
+Do not attempt to create everything in one uncontrolled code-generation operation.
+
+Work in ordered phases, maintaining a working application throughout.
+
+Phase 1 — Discovery and architecture
+
+- Inspect the available project environment.
+- Identify the supported framework and deployment options.
+- Define architecture.
+- Define database schema.
+- Define security model.
+- Create project structure.
+- Establish the approved design system.
+
+Deliver an architecture and implementation checklist before proceeding.
+
+Phase 2 — Design system and public website
+
+- Implement the approved homepage.
+- Implement Arabic and English layouts.
+- Implement navigation.
+- Implement all public pages.
+- Implement responsive layouts.
+- Verify the result against the approved design reference.
+
+Do not change the approved brand direction.
+
+Phase 3 — Database and authentication
+
+- Implement database migrations.
+- Configure authentication.
+- Configure roles and permissions.
+- Configure private file storage.
+- Verify access restrictions.
+
+Phase 4 — Clinic operations
+
+- Patient management.
+- Doctor management.
+- Appointment scheduling.
+- Reception dashboard.
+- Calendar and waiting list.
+
+Phase 5 — Medical records
+
+- Consultations.
+- Diagnoses.
+- Prescriptions.
+- Laboratory.
+- Medical attachments.
+- Clinical audit history.
+
+Phase 6 — Finance and insurance
+
+- Billing.
+- Payments.
+- Expenses.
+- Financial reporting.
+- Insurance policies.
+- Eligibility.
+- Authorisations.
+- Claims.
+- International patient workflows.
+
+Phase 7 — Notifications and integrations
+
+- Email.
+- WhatsApp.
+- Appointment reminders.
+- Communication templates.
+- External integration configuration.
+
+Phase 8 — Complete quality assurance
+
+- Functional tests.
+- Database integrity tests.
+- Permission tests.
+- Security checks.
+- Mobile tests.
+- Arabic RTL tests.
+- English LTR tests.
+- Performance checks.
+- Migration tests.
+- Backup and restoration checks.
+
+Phase 9 — Production readiness
+
+- Production configuration.
+- Environment variables.
+- Domain and SSL.
+- Database backup.
+- Monitoring.
+- Error tracking.
+- Staff training documentation.
+- Deployment and rollback instructions.
+
+Do not claim production readiness before the relevant checks pass.
+
+---
+
+13. TESTING AND ACCEPTANCE CRITERIA
+
+Every major feature must be tested.
+
+Examples:
+
+Appointment tests
+
+- A patient can book an available appointment.
+- A receptionist can create a booking.
+- Two users cannot reserve the same slot.
+- Unavailable times cannot be booked.
+- Rescheduling updates availability correctly.
+- Cancellation follows configured rules.
+
+Patient and medical record tests
+
+- A patient can only access their own authorized records.
+- A doctor can access only permitted records.
+- A receptionist cannot access restricted clinical information.
+- Unauthorized users cannot download medical attachments.
+- Clinical changes preserve audit history.
+
+Financial tests
+
+- Invoice totals are accurate.
+- Partial payments work.
+- Refunds are recorded correctly.
+- Outstanding balances reconcile.
+- Unauthorized staff cannot change restricted financial data.
+
+Insurance tests
+
+- Eligibility can be recorded.
+- Authorisation can be tracked.
+- Claims can be submitted and updated.
+- Rejections are recorded.
+- Payments can be reconciled.
+- Unverified coverage is never automatically treated as approved.
+
+Website tests
+
+- Every navigation link works.
+- Every form validates correctly.
+- Both languages work.
+- Arabic RTL is correct.
+- Mobile layouts are usable.
+- Contact information is consistent.
+- No broken images or empty pages.
+
+Quality rules
+
+Do not mark a feature complete merely because its screen exists.
+
+A feature is complete only when:
+
+1. Its interface works.
+2. Its backend works.
+3. Its database operations work.
+4. Permissions are correct.
+5. Error handling works.
+6. Relevant tests pass.
+
+---
+
+14. IMPORTANT PROJECT RULES
+
+1. This is a real clinic project, not a demo.
+2. Preserve the approved Promed design.
+3. Preserve the actual logo.
+4. Do not invent clinic information.
+5. Do not fabricate doctors, qualifications, reviews, or accreditation.
+6. Do not claim insurance partnerships without signed approval.
+7. Do not expose patient information.
+8. Do not use fake database operations.
+9. Do not use hardcoded dashboard figures.
+10. Do not create nonfunctional buttons.
+11. Do not silently remove existing working functionality.
+12. Do not make destructive database changes without a verified migration and backup strategy.
+13. Do not put secrets in client-side code.
+14. Do not enable real payment processing without explicit configuration and approval.
+15. Do not use real patient data for testing.
+16. Keep the project modular and maintainable.
+17. Document all important technical and operational decisions.
+18. Keep a list of unresolved issues and client decisions.
+19. Never claim a test passed unless it was actually executed.
+20. Never claim a deployment succeeded unless it was actually verified.
+
+---
+
+15. REQUIRED DELIVERABLES
+
+The finished project must include:
+
+1. Complete bilingual public website.
+2. Approved Promed Clinics design implementation.
+3. Secure clinic administration application.
+4. Patient management.
+5. Doctor and specialty management.
+6. Appointment booking and reception management.
+7. Electronic medical records.
+8. Prescriptions and laboratory workflows.
+9. Billing and financial management.
+10. International insurance and claims management.
+11. International patient desk.
+12. Role-based access control.
+13. Secure medical document storage.
+14. Notifications.
+15. Complete database schema.
+16. Ordered database migrations.
+17. Fresh-installation instructions.
+18. Backup and restoration documentation.
+19. Security documentation.
+20. Automated tests.
+21. Deployment instructions.
+22. Staff user guide.
+23. Outstanding issues and production readiness report.
+
+---
+
+16. YOUR FIRST TASK
+
+Start by inspecting the project environment and the attached visual references.
+
+Do not immediately generate a simplified landing page.
+
+First:
+
+1. Confirm the available development environment.
+2. Identify the appropriate architecture and technology stack.
+3. Define the database and security design.
+4. Extract the brand identity from the actual Promed logo.
+5. Break the project into the phases above.
+6. Identify missing clinic information that must be confirmed.
+7. Begin implementing Phase 1 and Phase 2 without changing the approved design.
+
+At the end of each phase, report:
+
+- What was implemented.
+- Files and components created or modified.
+- Database changes.
+- Tests actually executed.
+- Test results.
+- Known defects.
+- Outstanding decisions.
+- The next phase.
+
+If an error occurs, investigate its actual cause and fix it. Do not hide failures, bypass checks, or report success prematurely.
+
+FINAL OBJECTIVE: Build a secure, polished, fully functional bilingual digital healthcare platform for Promed Clinics, matching the approved purple-and-blue visual design and supporting the clinic's real operational needs.
