@@ -7,7 +7,7 @@
   - Staff can enroll and verify RFC 6238 TOTP authenticators via `/api/auth/mfa` and the Portal UI.
   - `authenticateRequest()` checks Supabase `getAuthenticatorAssuranceLevel()`: whenever a user has enrolled TOTP (`nextLevel === 'aal2'`), all protected staff/patient API routes reject `aal1` sessions until verified to `aal2`.
 - **Rate Limiting & Active Account Enforcement**:
-  - `POST /api/auth/login`, `/api/auth/bootstrap`, `/api/auth/register-patient`, and public appointment endpoints invoke `public.consume_rate_limit` (PostgreSQL row-locked counter, `service_role` only).
+  - `POST /api/auth/login`, `/api/auth/bootstrap`, `/api/auth/register-patient`, and public appointment endpoints invoke `public.consume_rate_limit` (PostgreSQL row-locked counter, `service_role` only). Public appointment lookup validates exact reference-code syntax, uses equality rather than wildcard matching, applies a shared per-phone limit using a SHA-256 phone hash (never stores the raw phone in the rate-limit key), and returns only the appointment details needed to manage the booking.
   - Deactivated accounts (`profiles.is_active = FALSE`) are blocked immediately in both `authenticateRequest()` and RLS (`internal.is_active_user()`).
 - **One-Time Bootstrap Lock**:
   - `public.claim_first_super_admin()` acquires a transaction-locked single row in `public.app_bootstrap_state` (`is_locked`), permanently blocking subsequent bootstrap attempts.
@@ -41,7 +41,7 @@
 ## 4. Supabase Private Storage Security (`0007`)
 - **5 Private Buckets (`public = false`, max 10 MiB, strict MIME allowlist)**:
   `medical-records`, `prescriptions`, `lab-reports`, `insurance-docs`, `clinical-attachments`.
-- **Upload Integrity**: Every file passes `validateAttachmentUpload()` (magic-byte binary header verification matching declared MIME `PDF`/`JPEG`/`PNG`/`WEBP`, filename sanitization, UUID-confined object path `{patientId}/{category}/{attachmentId}_{filename}`, SHA-256 checksum stored in `medical_attachments.sha256_hash`).
+- **Upload Integrity**: Upload requests enforce the 10 MiB limit before copying file bytes into a second buffer, apply a strict role/category allowlist and same-branch/assigned-patient checks, and validate optional encounter/lab/claim links against the same patient. Every file then passes `validateAttachmentUpload()` (magic-byte binary header verification matching declared MIME `PDF`/`JPEG`/`PNG`/`WEBP`, filename sanitization, UUID-confined object path `{patientId}/{category}/{attachmentId}_{filename}`, SHA-256 checksum stored in `medical_attachments.sha256_hash`). Storage object, attachment row, document metadata and optional claim link are checked; failed metadata steps trigger best-effort object cleanup and soft deletion, with cleanup failures logged.
 - **Storage RLS (`storage.objects`)**: Direct Supabase Storage access enforces `internal.can_access_storage_object(bucket_id, name)` backed by `medical_attachments` metadata; application downloads pass through `/api/attachments/[id]` with RBAC + category verification, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, and immutable `audit_logs` download tracking.
 
 ---
