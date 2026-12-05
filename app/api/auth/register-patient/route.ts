@@ -9,11 +9,12 @@ import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/li
 import { recordAuditLog } from '@/lib/audit';
 
 const RegisterPatientSchema = z.object({
-  fullName: z.string().min(2).max(140),
-  phone: z.string().min(7).max(30),
-  email: z.string().email().max(180),
+  fullName: z.string().trim().min(2).max(140),
+  phone: z.string().trim().min(7).max(30),
+  email: z.string().trim().email().max(180),
   password: z.string().min(8).max(128),
   preferredLanguage: z.enum(['ar', 'en']).default('ar'),
+  portalTermsAccepted: z.literal(true),
 });
 
 export async function POST(req: NextRequest) {
@@ -31,38 +32,22 @@ export async function POST(req: NextRequest) {
     const parsed = RegisterPatientSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {
       return jsonNoStore(
-        { error: 'Invalid registration data', issues: parsed.error.issues },
+        { error: 'Invalid registration data. Accept the Patient Portal Terms and Privacy Policy to continue.' },
         { status: 400 }
       );
     }
 
     const admin = getSupabaseAdminClient();
-    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const normalizedEmail = parsed.data.email.toLowerCase();
     const normPhone = normalizePhoneNumber(parsed.data.phone);
-    const cleanName = parsed.data.fullName.trim();
-    const cleanPhone = parsed.data.phone.trim();
+    const cleanName = parsed.data.fullName;
+    const cleanPhone = parsed.data.phone;
 
-    const { data: existingProf } = await admin
-      .from('profiles')
-      .select('id')
-      .eq('email', normalizedEmail)
-      .maybeSingle();
-
-    if (existingProf) {
-      return jsonNoStore({ error: 'An account with this email already exists.' }, { status: 409 });
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
     }
 
     const branchId = await loadDefaultBranchId(admin);
-    const { data: roleRow } = await admin
-      .from('roles')
-      .select('id')
-      .eq('code', 'patient')
-      .single();
-
-    if (!roleRow) {
-      return jsonNoStore({ error: 'Patient role is not seeded.' }, { status: 500 });
-    }
-
     const { data: created, error: authErr } = await admin.auth.admin.createUser({
       email: normalizedEmail,
       password: parsed.data.password,
@@ -80,121 +65,67 @@ export async function POST(req: NextRequest) {
     }
 
     const userId = created.user.id;
-
-    try {
-      await admin.from('profiles').insert({
-        id: userId,
-        branch_id: branchId,
-        email: normalizedEmail,
-        full_name_en: cleanName,
-        full_name_ar: cleanName,
-        phone: cleanPhone,
-        preferred_language: parsed.data.preferredLanguage,
-        is_active: true,
-        mfa_enforced: false,
-      });
-
-      await admin.from('patient_profiles').insert({
-        profile_id: userId,
-        preferred_language: parsed.data.preferredLanguage,
-      });
-
-      await admin.from('user_roles').insert({
-        profile_id: userId,
-        role_id: roleRow.id,
-        branch_id: branchId,
-        is_primary: true,
-      });
-
-      // Link existing unlinked patient record matching normalized phone, else create new record
-      const { data: existingPatient } = await admin
-        .from('patients')
-        .select('id, email')
-        .eq('phone_normalized', normPhone)
-        .is('profile_id', null)
-        .is('archived_at', null)
-        .limit(1)
-        .maybeSingle();
-
-      let patientId: string;
-      if (existingPatient) {
-        await admin
-          .from('patients')
-          .update({
-            profile_id: userId,
-            email: existingPatient.email || normalizedEmail,
-          })
-          .eq('id', existingPatient.id);
-        patientId = existingPatient.id;
-      } else {
-        const suffix = userId.slice(0, 8).toUpperCase();
-        const { data: newPat, error: patErr } = await admin
-          .from('patients')
-          .insert({
-            patient_number: `PRM-P-${suffix}`,
-            profile_id: userId,
-            branch_id: branchId,
-            full_name: cleanName,
-            phone: cleanPhone,
-            phone_normalized: normPhone,
-            email: normalizedEmail,
-            preferred_language: parsed.data.preferredLanguage,
-            created_by: userId,
-          })
-          .select('id')
-          .single();
-
-        if (patErr || !newPat) {
-          throw new Error(patErr?.message || 'Failed to create patient record');
-        }
-        patientId = newPat.id;
-
-        await admin.from('patient_medical_histories').insert({ patient_id: patientId });
+    const { data: patientId, error: registrationError } = await admin.rpc(
+      'register_patient_portal_account',
+      {
+        p_profile_id: userId,
+        p_branch_id: branchId,
+        p_email: normalizedEmail,
+        p_full_name: cleanName,
+        p_phone: cleanPhone,
+        p_phone_normalized: normPhone,
+        p_preferred_language: parsed.data.preferredLanguage,
+        p_ip_address: ip,
       }
+    );
 
-      await admin.from('patient_consents').insert({
-        patient_id: patientId,
-        consent_type: 'portal_access',
-        consent_version: 'v1',
-        granted: true,
-        captured_by: userId,
-        ip_address: ip,
-      });
-
-      const supabase = await createSupabaseServerClient();
-      await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: parsed.data.password,
-      });
-
-      const authUser = await loadAuthenticatedUserById(userId);
-      await recordAuditLog({
-        user: authUser,
-        action: 'PATIENT_PORTAL_REGISTER',
-        entityType: 'patient',
-        entityId: patientId,
-        summary: `Patient portal account registered (${normalizedEmail}).`,
-        ipAddress: ip,
-      });
-
-      return jsonNoStore({
-        user: authUser
-          ? {
-              id: authUser.id,
-              email: authUser.email,
-              full_name_en: authUser.full_name_en,
-              full_name_ar: authUser.full_name_ar,
-              role_code: authUser.role_code,
-              branch_id: authUser.branch_id,
-              patient_id: authUser.patient_id,
-              permissions: Array.from(authUser.permissions),
-            }
-          : null,
-      });
-    } catch (innerErr) {
+    if (registrationError || !patientId) {
+      // The RPC is transactional: no partial profile/patient rows survive a failure.
       await admin.auth.admin.deleteUser(userId).catch(() => {});
-      throw innerErr;
+      throw new Error(registrationError?.message || 'Patient registration transaction failed');
     }
+
+    const supabase = await createSupabaseServerClient();
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: parsed.data.password,
+    });
+    if (signInError) {
+      return jsonNoStore(
+        { error: 'Your account was created, but automatic sign-in failed. Please sign in using your new credentials.' },
+        { status: 503 }
+      );
+    }
+
+    const authUser = await loadAuthenticatedUserById(userId);
+    if (!authUser || authUser.patient_id !== patientId) {
+      return jsonNoStore(
+        { error: 'Your account was created, but the patient portal profile could not be loaded. Please contact the clinic.' },
+        { status: 500 }
+      );
+    }
+
+    await recordAuditLog({
+      user: authUser,
+      action: 'PATIENT_PORTAL_REGISTER',
+      entityType: 'patient',
+      entityId: patientId,
+      summary: 'Patient portal account registered with explicit portal terms acceptance.',
+      ipAddress: ip,
+    });
+
+    return jsonNoStore({
+      user: {
+        id: authUser.id,
+        email: authUser.email,
+        full_name_en: authUser.full_name_en,
+        full_name_ar: authUser.full_name_ar,
+        role_code: authUser.role_code,
+        branch_id: authUser.branch_id,
+        patient_id: authUser.patient_id,
+        permissions: Array.from(authUser.permissions),
+      },
+    });
   } catch (err) {
     return handleApiError(err, 'Registration failed');
   }
