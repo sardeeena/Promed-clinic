@@ -54,14 +54,14 @@ The initial Git commit includes:
 - `data/promed.db-shm`
 - `data/promed.db-wal`
 
-They are absent from the current working tree, but remain reachable through Git history unless history is rewritten. A previous report asserted that these files contained no patient, staff or clinical records. This audit has not independently inspected the binary contents, so that assertion must not be treated as verified.
+They are absent from the current working tree, but remain reachable through Git history unless history is rewritten. The automated audit read the database together with its WAL/SHM sidecars and emitted table names and counts only; it did not read or print record values. This supports the conclusion that the listed patient/staff/clinical tables were empty at that commit, but it is not a full semantic review of every populated configuration/catalog row.
 
 Required before production:
 
-1. Inspect the original database and WAL/SHM files in an isolated, access-controlled environment.
-2. Record only table names, row counts and sensitivity classifications; do not disclose personal or medical values in reports.
-3. If sensitive data or credentials were present, assess exposure and rotate affected secrets.
-4. If required, coordinate a Git-history purge, communicate the rewrite to collaborators and verify all refs/tags and cached artifacts.
+1. Manually review the six legacy doctor catalog rows and 36 schedules to establish whether they are synthetic placeholders or approved clinic master data; do not publish them until confirmed.
+2. If any populated configuration/catalog values contain personal data or credentials, assess exposure and rotate affected secrets.
+3. Decide with repository collaborators whether to purge the historical SQLite blobs as defense-in-depth even though the count-only screen found no populated patient/staff/clinical tables.
+4. If a history purge is approved, coordinate the rewrite, communicate it to collaborators and verify all refs/tags and cached artifacts.
 5. Confirm the files remain excluded by `.gitignore`.
 
 Making a repository private or deleting files in a later commit does not erase historical copies.
