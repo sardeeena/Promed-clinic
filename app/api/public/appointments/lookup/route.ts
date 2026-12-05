@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { hashLookupPhone, normalizePublicAppointmentReference } from '@/lib/domain/public-lookup';
 import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseAnonClient } from '@/lib/supabase/server';
 import {
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest) {
       return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
     }
 
-    const ref = req.nextUrl.searchParams.get('ref')?.trim();
+    const refInput = req.nextUrl.searchParams.get('ref') || '';
+    const ref = normalizePublicAppointmentReference(refInput);
     const phone = req.nextUrl.searchParams.get('phone')?.trim();
     if (!ref || !phone) {
       return jsonNoStore(
@@ -31,18 +33,27 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const admin = getSupabaseAdminClient();
     const normPhone = normalizePhoneNumber(phone);
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
+    }
+    const phoneAllowed = await consumeRateLimit({
+      key: `lookup_phone:${hashLookupPhone(normPhone)}`,
+      limit: 6,
+      windowSeconds: 60,
+    });
+    if (!phoneAllowed) return jsonNoStore({ error: 'Too many attempts for this phone number. Please wait a minute.' }, { status: 429 });
 
+    const admin = getSupabaseAdminClient();
     const { data: appt } = await admin
       .from('appointments')
       .select(
-        'id, reference_code, appointment_date, start_time, end_time, status, reason_for_visit, doctor_id, specialty_id, patients!inner(full_name, phone_normalized), doctors!inner(display_name_en, display_name_ar), specialties!inner(name_en, name_ar)'
+        'id, reference_code, appointment_date, start_time, end_time, status, doctor_id, patients!inner(phone_normalized), doctors!inner(display_name_en, display_name_ar), specialties!inner(name_en, name_ar)'
       )
-      .ilike('reference_code', ref)
+      .eq('reference_code', ref)
       .maybeSingle();
 
-    const pat = appt?.patients as unknown as { full_name: string; phone_normalized: string } | undefined;
+    const pat = appt?.patients as unknown as { phone_normalized: string } | undefined;
     if (!appt || !pat || pat.phone_normalized !== normPhone) {
       return jsonNoStore({ error: 'No matching appointment found.' }, { status: 404 });
     }
@@ -57,13 +68,10 @@ export async function GET(req: NextRequest) {
       endTime: String(appt.end_time).slice(0, 5),
       status: appt.status,
       doctorId: appt.doctor_id,
-      specialtyId: appt.specialty_id,
-      patientName: pat.full_name,
       doctorEn: doc.display_name_en,
       doctorAr: doc.display_name_ar,
       specialtyEn: spec.name_en,
       specialtyAr: spec.name_ar,
-      reasonForVisit: appt.reason_for_visit,
     });
   } catch (err) {
     return handleApiError(err, 'Lookup failed');
@@ -71,8 +79,8 @@ export async function GET(req: NextRequest) {
 }
 
 const UpdateLookupSchema = z.object({
-  referenceCode: z.string().min(4),
-  phone: z.string().min(6),
+  referenceCode: z.string().trim().regex(/^PRM-\d{4}-\d{4,6}$/i),
+  phone: z.string().trim().min(7).max(30),
   action: z.enum(['cancel', 'reschedule']),
   cancellationReason: z.string().max(300).optional(),
   newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -100,6 +108,15 @@ export async function PATCH(req: NextRequest) {
     const anon = createSupabaseAnonClient();
     const data = parsed.data;
     const normPhone = normalizePhoneNumber(data.phone);
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
+    }
+    const phoneAllowed = await consumeRateLimit({
+      key: `lookup_phone:${hashLookupPhone(normPhone)}`,
+      limit: 6,
+      windowSeconds: 60,
+    });
+    if (!phoneAllowed) return jsonNoStore({ error: 'Too many attempts for this phone number. Please wait a minute.' }, { status: 429 });
 
     const { data: settingRow } = await admin
       .from('system_settings')
@@ -111,7 +128,7 @@ export async function PATCH(req: NextRequest) {
     const { data: appt } = await admin
       .from('appointments')
       .select('id, reference_code, doctor_id, appointment_date, start_time, status, patients!inner(phone_normalized)')
-      .ilike('reference_code', data.referenceCode.trim())
+      .eq('reference_code', data.referenceCode.trim().toUpperCase())
       .maybeSingle();
 
     const pat = appt?.patients as unknown as { phone_normalized: string } | undefined;
