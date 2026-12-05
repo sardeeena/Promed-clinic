@@ -112,7 +112,8 @@ export async function POST(req: NextRequest) {
           { status: 409 }
         );
       }
-      return jsonNoStore({ error: msg }, { status: 409 });
+      console.error('Public booking transaction failed.');
+      return jsonNoStore({ error: 'Unable to complete this booking. Please try again or contact clinic reception.' }, { status: 503 });
     }
 
     const booked = rpcResult as {
@@ -146,6 +147,7 @@ export async function POST(req: NextRequest) {
       .eq('code', 'APPT_CONFIRMATION')
       .maybeSingle();
 
+    let notificationStatus: 'sent' | 'failed' | 'not_configured' | 'unknown' | 'not_attempted' = 'not_attempted';
     if (tpl) {
       const lang = data.preferredLanguage;
       const body = renderNotificationTemplate(lang === 'ar' ? tpl.body_ar : tpl.body_en, {
@@ -155,17 +157,26 @@ export async function POST(req: NextRequest) {
         time: matchingSlot.startTime,
         reference: booked.referenceCode,
       });
-      await dispatchNotification({
-        patientId: booked.patientId,
-        appointmentId: booked.appointmentId,
-        templateCode: 'APPT_CONFIRMATION',
-        channel: cleanEmail ? 'email' : 'whatsapp',
-        recipient: cleanEmail || data.phone.trim(),
-        language: lang,
-        subject: lang === 'ar' ? tpl.subject_ar : tpl.subject_en,
-        messageBody: body,
-        whatsappTemplateName: tpl.whatsapp_template_name,
-      });
+      try {
+        const dispatched = await dispatchNotification({
+          patientId: booked.patientId,
+          appointmentId: booked.appointmentId,
+          templateCode: 'APPT_CONFIRMATION',
+          channel: cleanEmail ? 'email' : 'whatsapp',
+          recipient: cleanEmail || data.phone.trim(),
+          language: lang,
+          subject: lang === 'ar' ? tpl.subject_ar : tpl.subject_en,
+          messageBody: body,
+          whatsappTemplateName: tpl.whatsapp_template_name,
+        });
+        notificationStatus = dispatched.deliveryStatus;
+      } catch {
+        // The appointment transaction has committed. Do not return a booking failure
+        // because a post-commit notification log could not be persisted; that would
+        // encourage duplicate bookings on client retry.
+        notificationStatus = 'unknown';
+        console.error('Appointment committed but notification outcome could not be confirmed:', booked.appointmentId);
+      }
     }
 
     return jsonNoStore(
@@ -180,6 +191,7 @@ export async function POST(req: NextRequest) {
         doctorNameAr: doctor.display_name_ar,
         specialtyEn: spec.name_en,
         specialtyAr: spec.name_ar,
+        notificationStatus,
       },
       { status: 201 }
     );
