@@ -67,16 +67,19 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 
 ---
 
-## 4. Legacy SQLite Inspection & Data Migration Policy (Part O)
-Before deleting legacy SQLite artifacts (`data/promed.db`, `-shm`, `-wal`), a non-destructive row-count inspection was performed across all 46 tables:
-- **Zero real or synthetic PHI/PII found**: `patients = 0`, `users = 0`, `appointments = 0`, `encounters = 0`, `diagnoses = 0`, `prescriptions = 0`, `lab_orders = 0`, `invoices = 0`, `payments = 0`, `claims = 0`, `medical_attachments = 0`, `audit_logs = 0`.
-- **Configuration seed only**: `branches = 1`, `roles = 7`, `permissions = 28`, `role_permissions = 88`, `system_settings/clinic_settings = 14`, `specialties = 6`, `services = 6`, `doctors = 6` (unverified duty slots), `doctor_schedules = 36`, `faqs = 4`, `articles = 3`, `financial_categories = 7`, `notification_templates = 5`.
-- **Migration Decision**: Clean-start initialization using `supabase/migrations/` + `supabase/seed.sql`. Legacy SQLite code and empty database files were removed and ignored via `.gitignore`.
-- **Future Legacy Account Import SOP (if an external SQLite/legacy export with `scrypt` users is ever imported)**:
-  1. Never migrate `scrypt` hashes directly into `auth.users` or weaken password checks; create `auth.users` entries via `supabase.auth.admin.createUser` with temporary high-entropy secrets and `email_confirm: true`.
-  2. Trigger `supabase.auth.admin.generateLink({ type: 'recovery', email })` (or `/portal/login` password reset) so each imported user sets a fresh password under Supabase Auth + re-enrolls TOTP MFA.
-  3. Reconcile exact row counts, foreign keys, SHA-256 attachment checksums in Private Storage, and RLS isolation on staging before any production cutover.
+## 4. Legacy SQLite Inspection & Data Migration Policy
 
+The initial Git commit contains historical SQLite artifacts: `data/promed.db`, `data/promed.db-shm` and `data/promed.db-wal`. A previous project report stated that a non-destructive inspection found zero patient/staff/clinical records and only configuration seed rows. That statement has **not been independently re-verified from the historical binary artifacts in this audit** and must not be treated as a verified security finding.
+
+The current working tree ignores the `data/` directory and SQLite database/WAL/SHM files. This does not remove the historical Git objects. Before production approval:
+
+1. Inspect the original database and WAL/SHM files in an isolated, access-controlled environment.
+2. Record only table names, row counts and sensitivity classifications; do not disclose patient or staff values.
+3. If sensitive data or credentials were present, assess exposure and rotate affected secrets.
+4. If required, coordinate a Git-history purge with repository collaborators, then verify branches, tags and other refs.
+5. Keep test data and any future genuine clinic records separate.
+
+If a genuine legacy export is later approved for migration, use a separate controlled import procedure. Never import the historical repository database by default.
 
 ---
 
