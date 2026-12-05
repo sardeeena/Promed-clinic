@@ -37,6 +37,32 @@ export function resolveBucketForCategory(category: AttachmentCategory): PrivateB
   }
 }
 
+async function cleanupFailedAttachment(
+  admin: ReturnType<typeof getSupabaseAdminClient>,
+  bucketId: PrivateBucketId,
+  objectPath: string,
+  attachmentId: string,
+  removeDocumentMetadata: boolean
+): Promise<void> {
+  const cleanupResults = await Promise.all([
+    removeDocumentMetadata
+      ? admin.from('document_metadata').delete().eq('attachment_id', attachmentId)
+      : Promise.resolve({ error: null }),
+    admin.from('medical_attachments').update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: null,
+    }).eq('id', attachmentId).is('deleted_at', null),
+    admin.storage.from(bucketId).remove([objectPath]),
+  ]);
+
+  const failures = cleanupResults
+    .map((result) => result.error?.message)
+    .filter((message): message is string => Boolean(message));
+  if (failures.length > 0) {
+    console.error('Attachment rollback was incomplete:', failures.join('; '));
+  }
+}
+
 export async function uploadPrivateMedicalAttachment(input: {
   patientId: string;
   encounterId?: string | null;
@@ -102,7 +128,7 @@ export async function uploadPrivateMedicalAttachment(input: {
     throw new Error(`Failed to persist attachment metadata: ${dbErr.message}`);
   }
 
-  await admin.from('document_metadata').insert({
+  const { error: documentMetadataError } = await admin.from('document_metadata').insert({
     attachment_id: attachmentId,
     language: input.language ?? 'ar',
     confidentiality_level: ['insurance_card', 'passport_id', 'gop_document', 'other'].includes(input.category)
@@ -111,13 +137,23 @@ export async function uploadPrivateMedicalAttachment(input: {
     notes: input.notes ?? null,
   });
 
+  if (documentMetadataError) {
+    await cleanupFailedAttachment(admin, bucketId, objectPath, attachmentId, false);
+    throw new Error(`Failed to persist document metadata: ${documentMetadataError.message}`);
+  }
+
   if (input.claimId) {
-    await admin.from('claim_documents').insert({
+    const { error: claimDocumentError } = await admin.from('claim_documents').insert({
       claim_id: input.claimId,
       attachment_id: attachmentId,
       document_type: input.category,
       attached_by: input.uploadedByProfileId,
     });
+
+    if (claimDocumentError) {
+      await cleanupFailedAttachment(admin, bucketId, objectPath, attachmentId, true);
+      throw new Error(`Failed to link attachment to insurance claim: ${claimDocumentError.message}`);
+    }
   }
 
   return row;
