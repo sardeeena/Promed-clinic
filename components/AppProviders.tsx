@@ -98,10 +98,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshSession();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshSession();
+    });
 
     if (!hasSupabasePublicConfig()) {
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     const supabase = createSupabaseBrowserClient();
@@ -115,11 +120,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         event === 'TOKEN_REFRESHED' ||
         event === 'MFA_CHALLENGE_VERIFIED'
       ) {
-        void refreshSession();
+        queueMicrotask(() => {
+          if (active) void refreshSession();
+        });
       }
     });
 
     return () => {
+      active = false;
       sub.subscription.unsubscribe();
     };
   }, [refreshSession]);
