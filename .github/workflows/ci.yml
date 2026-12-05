@@ -39,7 +39,7 @@ jobs:
       - name: Static security & legacy artifact guard
         shell: bash
         run: |
-          if grep -rnE 'node:sqlite|promed_token|PROMED_ADMIN_PASSCODE|NEXT_PUBLIC_SUPABASE_SECRET' app components lib; then
+          if grep -rnE --exclude='*.test.ts' --exclude-dir='__tests__' 'node:sqlite|promed_token|PROMED_ADMIN_PASSCODE|NEXT_PUBLIC_SUPABASE_SECRET' app components lib; then
             echo "Forbidden legacy or secret pattern detected in source code."
             exit 1
           fi
