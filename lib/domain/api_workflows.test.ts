@@ -162,7 +162,7 @@ test('end-to-end clinic workflow on PostgreSQL: bootstrap, booking, EMR addendum
   assert.equal(closing.variancePiastres, 0);
 
   await pg.query(
-    `INSERT INTO public.audit_logs (actor_profile_id, actor_role_code, action, entity_type, summary)
+    `INSERT INTO public.audit_logs (actor_profile_id, actor_role, action, entity_type, summary)
      VALUES ($1, 'super_admin', 'CLAIM_SUBMITTED', 'insurance_claim', 'Submitted claim CLM-2027-00001')`,
     [adminUuid]
   );
