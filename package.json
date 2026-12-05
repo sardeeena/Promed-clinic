@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "npx --yes tsx --test lib/domain/*.test.ts",
-    "clean": "next clean"
+    "clean": "next clean",
+    "test:e2e": "bash scripts/run-playwright-smoke.sh"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
