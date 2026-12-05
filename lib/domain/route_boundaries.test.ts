@@ -18,6 +18,21 @@ function walkFiles(dir: string): string[] {
   return files;
 }
 
+
+test('public appointment lookup rejects wildcard references and hashes phone-based rate-limit keys', async () => {
+  const { normalizePublicAppointmentReference, hashLookupPhone } = await import('./public-lookup');
+  assert.equal(normalizePublicAppointmentReference('PRM-2027-00001'), 'PRM-2027-00001');
+  assert.equal(normalizePublicAppointmentReference('prm-2027-00001'), 'PRM-2027-00001');
+  assert.equal(normalizePublicAppointmentReference('PRM-2027-%'), null);
+  assert.equal(normalizePublicAppointmentReference('PRM-2027-_0001'), null);
+  assert.equal(normalizePublicAppointmentReference('anything'), null);
+
+  const hash = hashLookupPhone('201001234567');
+  assert.equal(hash.length, 64);
+  assert.ok(!hash.includes('201001234567'));
+  assert.equal(hashLookupPhone('201001234567'), hash);
+});
+
 test('runtime codebase contains zero legacy SQLite or browser secret leakage', () => {
   const root = process.cwd();
   const runtimeFiles = [
