@@ -27,9 +27,9 @@ export async function POST(req: NextRequest) {
     if (parsed.data.action === 'setup') {
       // Remove any previous unverified TOTP factors cleanly before enrolling a fresh factor
       const { data: existing } = await supabase.auth.mfa.listFactors();
-      for (const f of existing?.totp ?? []) {
-        if (f.status === 'unverified') {
-          await supabase.auth.mfa.unenroll({ factorId: f.id }).catch(() => {});
+      for (const factor of existing?.all ?? []) {
+        if (factor.factor_type === 'totp' && factor.status === 'unverified') {
+          await supabase.auth.mfa.unenroll({ factorId: factor.id }).catch(() => {});
         }
       }
 
@@ -59,7 +59,9 @@ export async function POST(req: NextRequest) {
       let factorId = parsed.data.factorId;
       if (!factorId) {
         const { data: factors } = await supabase.auth.mfa.listFactors();
-        factorId = factors?.totp?.find((f) => f.status === 'unverified')?.id;
+        factorId = factors?.all?.find(
+          (factor) => factor.factor_type === 'totp' && factor.status === 'unverified'
+        )?.id;
       }
 
       if (!factorId) {

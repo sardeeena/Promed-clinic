@@ -44,16 +44,18 @@ jobs:
         with:
           version: latest
 
-      - name: Setup Node.js 22 & run migration preflight against local PGlite
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
-      - name: Install dependencies & verify migrations + RLS locally
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked dependencies & verify migrations + RLS locally
         run: |
-          npm ci
-          npx --yes tsx --test lib/domain/postgres_migrations_rls.test.ts
+          bun install --frozen-lockfile
+          bun run test
 
       - name: Link dedicated Supabase project
         env:
@@ -62,6 +64,7 @@ jobs:
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
           test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$SUPABASE_DB_PASSWORD"
           test -n "$SUPABASE_PROJECT_REF"
           supabase link --project-ref "$SUPABASE_PROJECT_REF"
 

@@ -71,8 +71,8 @@ test('end-to-end clinic workflow on PostgreSQL: bootstrap, booking, EMR addendum
   // 2. Insurance verification + GOP + share calculation + claim transition
   const providerId = (
     await pg.query<{ id: string }>(
-      `INSERT INTO public.insurance_providers (name_en, name_ar, billing_mode, approval_status, publicly_listed)
-       VALUES ('Sample Travel Insurer', 'شركة تأمين سياحي', 'direct_billing', 'approved', TRUE) RETURNING id`
+      `INSERT INTO public.insurance_providers (name, billing_mode, approval_status, publicly_listed)
+       VALUES ('Sample Travel Insurer', 'direct_billing', 'approved', TRUE) RETURNING id`
     )
   ).rows[0].id;
 
@@ -162,7 +162,7 @@ test('end-to-end clinic workflow on PostgreSQL: bootstrap, booking, EMR addendum
   assert.equal(closing.variancePiastres, 0);
 
   await pg.query(
-    `INSERT INTO public.audit_logs (actor_profile_id, actor_role_code, action, entity_type, summary)
+    `INSERT INTO public.audit_logs (actor_profile_id, actor_role, action, entity_type, summary)
      VALUES ($1, 'super_admin', 'CLAIM_SUBMITTED', 'insurance_claim', 'Submitted claim CLM-2027-00001')`,
     [adminUuid]
   );

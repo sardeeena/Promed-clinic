@@ -15,14 +15,17 @@ export default function PortalLoginPage() {
   const { locale, setLocale } = useI18n();
   const { user, authLoading, mfaChallengeRequired, setSession } = useAuth();
 
-  const [checking, setChecking] = useState(true);
+  const [statusPending, setStatusPending] = useState(true);
+  const [statusConfigError, setStatusConfigError] = useState(false);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
-  const [configPending, setConfigPending] = useState(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaRequiredFromStatus, setMfaRequiredFromStatus] = useState(false);
+  const mfaRequired = mfaChallengeRequired || mfaRequiredFromStatus;
+  const configPending = !hasSupabasePublicConfig() || statusConfigError;
+  const checking = hasSupabasePublicConfig() && statusPending;
   const [forgotMode, setForgotMode] = useState(false);
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
 
@@ -37,34 +40,32 @@ export default function PortalLoginPage() {
       return;
     }
 
-    if (!hasSupabasePublicConfig()) {
-      setConfigPending(true);
-      setChecking(false);
-      return;
-    }
+    if (!hasSupabasePublicConfig()) return;
 
+    let active = true;
     fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
       .then(async (r) => {
         if (r.status === 503) {
-          setConfigPending(true);
+          if (active) setStatusConfigError(true);
           return;
         }
         const data = await r.json();
+        if (!active) return;
         setNeedsBootstrap(Boolean(data.needsBootstrap));
-        if (data.mfaChallengeRequired) {
-          setMfaRequired(true);
-          if (data.pendingEmail) setEmail(data.pendingEmail);
-        }
+        setMfaRequiredFromStatus(Boolean(data.mfaChallengeRequired));
+        if (data.pendingEmail) setEmail(data.pendingEmail);
       })
       .catch(() => {
-        setConfigPending(true);
+        if (active) setStatusConfigError(true);
       })
-      .finally(() => setChecking(false));
-  }, [authLoading, user, router]);
+      .finally(() => {
+        if (active) setStatusPending(false);
+      });
 
-  useEffect(() => {
-    if (mfaChallengeRequired) setMfaRequired(true);
-  }, [mfaChallengeRequired]);
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user, router]);
 
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,7 +107,7 @@ export default function PortalLoginPage() {
       });
       const body = await res.json();
       if (!res.ok) {
-        if (body.mfaRequired) setMfaRequired(true);
+        if (body.mfaRequired) setMfaRequiredFromStatus(true);
         setErrorMsg(body.error || 'Authentication failed');
       } else if (body.user?.role_code === 'patient') {
         setErrorMsg(
@@ -115,6 +116,7 @@ export default function PortalLoginPage() {
             : 'Patient accounts sign in at the Patient Portal.'
         );
       } else if (body.user) {
+        setMfaRequiredFromStatus(false);
         setSession(body.user);
         router.push('/portal');
       }

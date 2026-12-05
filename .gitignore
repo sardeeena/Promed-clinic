@@ -10,3 +10,7 @@ data/
 *.db-shm
 *.db-wal
 supabase/.temp/
+
+# Playwright outputs
+playwright-report/
+test-results/
