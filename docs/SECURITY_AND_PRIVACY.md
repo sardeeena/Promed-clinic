@@ -41,7 +41,7 @@
 ## 4. Supabase Private Storage Security (`0007`)
 - **5 Private Buckets (`public = false`, max 10 MiB, strict MIME allowlist)**:
   `medical-records`, `prescriptions`, `lab-reports`, `insurance-docs`, `clinical-attachments`.
-- **Upload Integrity**: Every file passes `validateAttachmentUpload()` (magic-byte binary header verification matching declared MIME `PDF`/`JPEG`/`PNG`/`WEBP`, filename sanitization, UUID-confined object path `{patientId}/{category}/{attachmentId}_{filename}`, SHA-256 checksum stored in `medical_attachments.sha256_hash`).
+- **Upload Integrity**: Upload requests enforce the 10 MiB limit before copying file bytes into a second buffer, apply a strict role/category allowlist and same-branch/assigned-patient checks, and validate optional encounter/lab/claim links against the same patient. Every file then passes `validateAttachmentUpload()` (magic-byte binary header verification matching declared MIME `PDF`/`JPEG`/`PNG`/`WEBP`, filename sanitization, UUID-confined object path `{patientId}/{category}/{attachmentId}_{filename}`, SHA-256 checksum stored in `medical_attachments.sha256_hash`). Storage object, attachment row, document metadata and optional claim link are checked; failed metadata steps trigger best-effort object cleanup and soft deletion, with cleanup failures logged.
 - **Storage RLS (`storage.objects`)**: Direct Supabase Storage access enforces `internal.can_access_storage_object(bucket_id, name)` backed by `medical_attachments` metadata; application downloads pass through `/api/attachments/[id]` with RBAC + category verification, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, and immutable `audit_logs` download tracking.
 
 ---
