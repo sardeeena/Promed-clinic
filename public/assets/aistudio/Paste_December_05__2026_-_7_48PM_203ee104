@@ -1,0 +1,1321 @@
+PROMED CLINICS — SUPABASE MIGRATION, DATABASE SECURITY & PRODUCTION ENGINEERING MASTER PROMPT
+
+Project: Promed Clinics — عيادات بروميد التخصصية
+Repository: https://github.com/sardeeena/Promed-clinic
+Documentation baseline: December 5, 2026
+Existing framework: Next.js 15, React 19, TypeScript, Tailwind CSS 4, Node.js 22+
+
+You are responsible for acting as the senior software architect, PostgreSQL database architect, Supabase specialist, security engineer, backend developer, DevOps engineer, QA engineer and technical project manager for this existing medical platform.
+
+Your responsibility is to bring the existing application to a genuinely production-ready state.
+
+This is a real clinic management and medical records application. Patient privacy, data integrity, financial correctness and security are more important than speed of implementation.
+
+---
+
+PART A — NON-NEGOTIABLE PROJECT RULES
+
+1. Preserve the existing application
+
+The existing application has already been built.
+
+It includes:
+
+- Bilingual public website.
+- Arabic RTL and English LTR.
+- Online appointment booking.
+- International Patient and Insurance Desk.
+- Patient Portal.
+- Nine-module Staff Clinic Management and EMR Portal.
+- Doctor management.
+- Patient management.
+- Reception management.
+- Appointments and scheduling.
+- Medical records.
+- Clinical encounters.
+- Prescriptions.
+- Laboratory workflows.
+- Billing and finance.
+- Insurance management.
+- Administrative management.
+- Notifications.
+- Role-based access control.
+
+Do not rebuild it from scratch.
+
+Do not remove functionality.
+
+Do not replace working workflows with placeholder implementations.
+
+Do not redesign the approved website.
+
+Preserve the approved Promed Clinics visual identity, original logo, purple and medical-blue brand colors, white and light-lavender surfaces, subtle gold accents, typography, layouts, cards, photography and responsive behavior.
+
+Do not introduce another business's branding or data.
+
+2. Project separation
+
+Promed Clinics must have its own dedicated Supabase project.
+
+Expected project name:
+
+"promed-clinics"
+
+Never reuse the Supabase project belonging to Awesome Adventure Tours, BizChefs or any other application.
+
+Before any Supabase operation, verify:
+
+- Organization.
+- Project name.
+- Project reference.
+- Project URL.
+- Connected database.
+- Environment.
+- Whether the connection is local, staging or production.
+
+Never infer the project from its name alone.
+
+Never run migrations against an unidentified remote project.
+
+3. Safe execution
+
+Use GitHub branches and pull requests.
+
+Do not directly modify the production branch.
+
+Do not directly change the remote production database during the audit or development phases.
+
+Do not delete existing data.
+
+Do not drop tables or columns without a documented migration and approved recovery plan.
+
+Do not expose credentials in source code, logs or reports.
+
+Do not claim that something is fixed or tested unless it has actually been verified.
+
+---
+
+PART B — OFFICIAL SUPABASE DOCUMENTATION
+
+Before implementation, read and verify the current official documentation.
+
+Start with:
+
+1. Supabase changelog:
+   https://supabase.com/changelog.md
+
+2. Supabase SSR:
+   https://supabase.com/docs/guides/auth/server-side
+
+3. Next.js SSR client creation:
+   https://supabase.com/docs/guides/auth/server-side/creating-a-client
+
+4. Securing Supabase data:
+   https://supabase.com/docs/guides/database/secure-data
+
+5. Row Level Security:
+   https://supabase.com/docs/guides/database/postgres/row-level-security
+
+6. Securing the Data API:
+   https://supabase.com/docs/guides/api/securing-your-api
+
+7. Storage access control:
+   https://supabase.com/docs/guides/storage/security/access-control
+
+8. Storage security:
+   https://supabase.com/docs/guides/storage/security
+
+9. Database migrations:
+   https://supabase.com/docs/guides/deployment/database-migrations
+
+10. Database backups:
+    https://supabase.com/docs/guides/platform/backups
+
+11. Supabase CLI:
+    https://supabase.com/docs/reference/cli/introduction
+
+12. Supabase security:
+    https://supabase.com/docs/guides/security/product-security
+
+13. Supabase Auth:
+    https://supabase.com/docs/guides/auth
+
+14. Supabase Storage:
+    https://supabase.com/docs/guides/storage
+
+Do not rely on outdated tutorials, old SDK examples or remembered command syntax.
+
+Check the latest documentation and relevant changelog entries again when implementation begins.
+
+Record the documentation review date and any relevant breaking changes.
+
+Important current platform requirements
+
+Data API exposure
+
+New tables in the "public" schema are no longer automatically exposed to the Data API by default.
+
+Explicit PostgreSQL grants are required.
+
+For every table:
+
+1. Determine whether the Data API needs access.
+2. Grant only the required privileges.
+3. Enable RLS.
+4. Create appropriate authorization policies.
+5. Verify actual access through the intended client.
+
+Do not confuse PostgreSQL GRANT privileges with RLS policies.
+
+Both layers must be correct.
+
+Do not grant broad access simply to make application queries work.
+
+Supabase CLI
+
+Inspect the installed CLI version before using it.
+
+CLI v3 changes the default behavior and uses "config.jsonc" for newly initialized projects.
+
+Existing projects may use "config.toml".
+
+Before running any command:
+
+- Inspect "supabase --version".
+- Inspect "supabase --help".
+- Inspect relevant subcommand help.
+- Verify whether the command targets local or remote.
+- Verify the selected project.
+- Understand whether the command changes hosted resources.
+
+Never assume that a CLI command has the same behavior as an older version.
+
+Never bypass confirmation prompts for production changes.
+
+Next.js 15 authentication integration
+
+The existing project uses Next.js 15.
+
+Use the currently documented "@supabase/ssr" integration with cookie-based sessions.
+
+For Next.js 15, use the appropriate "middleware.ts" convention.
+
+Do not copy the Next.js 16 "proxy.ts" setup into this application without upgrading and validating the framework.
+
+The Supabase documentation identifies "@supabase/ssr" as beta. Pin compatible package versions and lockfiles. Review release notes before upgrading.
+
+Use appropriate server and browser clients.
+
+Verify authenticated users on the server. Use the documented claims-verification approach, such as "getClaims()", where appropriate. Do not treat an unverified browser session or locally readable session object as authorization proof.
+
+---
+
+PART C — PHASE 1: COMPLETE REPOSITORY AUDIT
+
+Before modifying code or database infrastructure, inspect the entire repository.
+
+Inspect:
+
+- "package.json"
+- Lockfiles.
+- Next.js configuration.
+- TypeScript configuration.
+- Tailwind configuration.
+- Application routes.
+- API routes.
+- Server actions.
+- Database initialization.
+- Database access layer.
+- SQLite schema.
+- SQL queries.
+- Transactions.
+- Authentication.
+- Session management.
+- Roles and permissions.
+- Medical attachment storage.
+- Notification integrations.
+- Background jobs.
+- Appointment scheduling.
+- Financial calculations.
+- Insurance workflows.
+- Reporting.
+- Tests.
+- GitHub Actions.
+- Deployment configuration.
+- Existing documentation.
+- Environment variables.
+
+Search every file for SQLite-specific dependencies and local filesystem storage operations.
+
+Produce a complete map:
+
+"Application module → API/service → database tables → relationships → permissions → storage dependencies"
+
+Identify:
+
+- Unused code.
+- Duplicate functionality.
+- Missing validation.
+- Missing authorization checks.
+- Inconsistent status values.
+- Inconsistent data types.
+- Broken database relationships.
+- Missing constraints.
+- Unhandled transaction failures.
+- Incomplete integrations.
+- Existing security weaknesses.
+
+Do not make assumptions based on documentation alone.
+
+Inspect the actual implementation.
+
+Required audit report
+
+Produce:
+
+1. Architecture overview.
+2. Complete SQLite schema.
+3. Complete table inventory.
+4. Foreign key and relationship map.
+5. All SQLite-dependent source files.
+6. Database-to-code mapping.
+7. Existing authentication design.
+8. Existing role and permission design.
+9. Existing storage design.
+10. API and server-action inventory.
+11. Existing test coverage.
+12. Actual test results.
+13. Security findings.
+14. Migration risks.
+15. Proposed Supabase architecture.
+16. Outstanding questions.
+
+Do not begin remote database modifications.
+
+---
+
+PART D — PHASE 2: DATABASE DESIGN
+
+1. Database architecture
+
+Use Supabase PostgreSQL as the authoritative database.
+
+The database must support:
+
+- Patient records.
+- Clinical encounters.
+- Medical histories.
+- Appointments.
+- Prescriptions.
+- Laboratory results.
+- Billing.
+- Insurance claims.
+- Administrative workflows.
+- Reporting.
+- Audit trails.
+
+Inspect the original SQLite schema before designing PostgreSQL.
+
+Do not blindly convert SQLite SQL statements.
+
+Translate the data model properly.
+
+2. Complete database inventory
+
+At minimum, investigate the need for:
+
+Organization and access
+
+- organizations
+- branches
+- profiles
+- staff_profiles
+- patient_profiles
+- roles
+- permissions
+- role_permissions
+- user_roles
+- user_sessions or equivalent session records
+- invitations
+
+Clinic configuration
+
+- specialties
+- doctors
+- doctor_specialties
+- services
+- doctor_services
+- clinic_schedules
+- doctor_schedules
+- holidays
+- appointment_types
+
+Patients and clinical data
+
+- patients
+- patient_contacts
+- patient_addresses
+- patient_emergency_contacts
+- patient_allergies
+- patient_medical_histories
+- patient_consents
+- patient_documents
+- clinical_encounters
+- clinical_notes
+- diagnoses
+- prescriptions
+- prescription_items
+- laboratory_orders
+- laboratory_order_items
+- laboratory_results
+- medical_attachments
+- clinical_record_amendments
+
+Appointments
+
+- appointments
+- appointment_status_history
+- appointment_cancellations
+- appointment_reschedules
+- waiting_list_entries
+- doctor_availability
+- booking_sources
+
+Insurance
+
+- insurance_providers
+- insurance_plans
+- patient_insurance_policies
+- eligibility_checks
+- authorizations
+- guarantees_of_payment
+- insurance_claims
+- insurance_claim_items
+- claim_documents
+- claim_payments
+- claim_reconciliations
+
+Finance
+
+- invoices
+- invoice_items
+- payments
+- payment_allocations
+- refunds
+- expenses
+- expense_categories
+- financial_transactions
+- daily_reconciliations
+
+Operations
+
+- notifications
+- notification_deliveries
+- audit_logs
+- system_settings
+- document_metadata
+- data_retention_records
+
+This list is a starting point, not permission to omit existing tables.
+
+Reconcile every existing SQLite table and every application feature against the final schema.
+
+Do not create unnecessary duplicate tables.
+
+3. PostgreSQL standards
+
+Use:
+
+- UUID primary keys where appropriate.
+- Explicit foreign keys.
+- Appropriate unique constraints.
+- Check constraints.
+- Database indexes.
+- Appropriate numeric data types.
+- UTC timestamps.
+- Explicit transaction boundaries.
+- Referential integrity.
+- Safe deletion and archival rules.
+
+Never use floating-point types for monetary values.
+
+Use exact decimal or integer minor-unit representations consistently.
+
+Document the monetary representation and currency.
+
+Use the configured Egypt timezone for user-facing schedules and timestamps.
+
+Do not use ambiguous timestamp storage.
+
+Prevent duplicate active bookings with proper database-level protections.
+
+Use transactions for critical operations.
+
+Do not rely on frontend checks for database integrity.
+
+---
+
+PART E — PHASE 3: MIGRATION MANAGEMENT
+
+Create a single authoritative migration history in Git.
+
+Use the currently documented Supabase migration workflow.
+
+Before using CLI commands, inspect the installed version and command help.
+
+Use the current recommended migration generation and testing approach for that version.
+
+Do not invent CLI flags or migration procedures.
+
+Required structure
+
+Use a documented structure similar to:
+
+- "supabase/config.toml" or the appropriate version-generated configuration.
+- "supabase/migrations/"
+- "supabase/seed.sql"
+- "supabase/tests/"
+- "supabase/schemas/" only if adopting the currently supported declarative workflow.
+
+Do not mix migration-based and declarative schema management without a clearly documented strategy.
+
+Every database change must have a corresponding version-controlled migration.
+
+Required migration properties
+
+- Ordered migration history.
+- Reproducible fresh installation.
+- Schema version tracking.
+- Safe upgrades.
+- Integrity validation.
+- Documented rollback or forward-recovery strategy.
+- No duplicate migration entries.
+- No hidden remote schema modifications.
+- No manual production changes outside the migration process.
+
+Test the complete schema from a clean local database before remote deployment.
+
+Ensure the final fresh-installation schema includes all necessary custom functions, triggers, policies, grants and required configuration.
+
+Critical migration workflow
+
+Never use the remote production SQL editor as the normal development workflow.
+
+Do not directly create remote tables and later attempt to reconstruct migration history.
+
+Use local development, version-controlled migrations, clean resets and migration status checks.
+
+Before applying migrations remotely:
+
+1. Verify project reference.
+2. Verify environment.
+3. Review migration SQL.
+4. Verify backups.
+5. Check migration history.
+6. Review destructive operations.
+7. Confirm that the deployment target is correct.
+
+Do not use "migration repair" to hide a schema mismatch.
+
+Only repair migration history after independently establishing the actual database state.
+
+---
+
+PART F — PHASE 4: AUTHENTICATION
+
+Audit the existing custom authentication before replacing it.
+
+Design the migration to Supabase Auth carefully.
+
+Do not assume existing scrypt password hashes can be imported directly into Supabase Auth.
+
+Investigate whether existing password hashes are portable using a supported mechanism.
+
+If not, implement a secure account migration or password-reset strategy.
+
+Never silently invalidate all accounts.
+
+Required functionality
+
+- Staff authentication.
+- Patient authentication.
+- Secure password reset.
+- Email verification where required.
+- Secure session management.
+- Session expiration.
+- Logout.
+- Session revocation.
+- MFA for privileged accounts.
+- Account deactivation.
+- Account recovery.
+- Super Administrator bootstrap.
+
+Use secure server-side session verification.
+
+Never trust user-editable "user_metadata" for roles or permissions.
+
+Use trusted server-controlled metadata or database-backed permission tables.
+
+For sensitive authorization decisions, consider token freshness and session revocation.
+
+Disabling or deleting an account must not be assumed to immediately invalidate already-issued access tokens.
+
+Use appropriate session expiry and revocation controls.
+
+First Super Administrator
+
+Implement a secure one-time bootstrap.
+
+Requirements:
+
+- No publicly reusable administrator creation endpoint.
+- No hardcoded administrator password.
+- No exposed passcode.
+- No self-assignment of privileged roles.
+- Secure setup validation.
+- Audit logging.
+- Automatic closure of bootstrap once completed.
+
+The first Super Administrator must be created only through a controlled setup procedure.
+
+---
+
+PART G — PHASE 5: ROW LEVEL SECURITY AND DATABASE ACCESS
+
+This is one of the most important parts of the project.
+
+Enable RLS on every table in an exposed schema.
+
+Use private schemas for internal objects where appropriate.
+
+Do not assume that RLS automatically protects all database objects.
+
+1. PostgreSQL grants
+
+Because new tables are not automatically exposed to the Supabase Data API by default, explicitly grant only the privileges needed.
+
+For every table:
+
+- Identify the required client.
+- Identify the required database role.
+- Grant only necessary operations.
+- Enable RLS.
+- Add authorization policies.
+- Verify actual access.
+
+For tables that should never be exposed through the Data API, do not grant access unnecessarily.
+
+Review default privileges too.
+
+Do not solve permission errors by granting every role full access.
+
+2. Role model
+
+Implement granular permission checks.
+
+Patients
+
+Only access their own authorized patient records and portal functionality.
+
+Doctors
+
+Access patient records only when authorized under the clinic's actual assignment and care rules.
+
+Receptionists
+
+Access patient registration and appointment information required for their job.
+
+No automatic access to confidential clinical notes.
+
+Accountants
+
+Access authorized invoices, payments, refunds and financial information.
+
+No automatic access to confidential clinical records.
+
+Insurance coordinators
+
+Access required policy, eligibility, authorization, GOP and claim information.
+
+Managers
+
+Access authorized operational and administrative functions.
+
+Super Administrators
+
+Manage system configuration and privileged permissions.
+
+Sensitive clinical access must remain auditable.
+
+3. RLS security rules
+
+- Do not use "auth.role()" as an authorization pattern.
+- Use the policy "TO" clause.
+- Do not assume "TO authenticated" is sufficient authorization.
+- Combine authenticated access with actual ownership or permission predicates.
+- Use "auth.uid()" appropriately.
+- Use both "USING" and "WITH CHECK" for UPDATE policies.
+- Ensure SELECT policies exist where required for UPDATE behavior.
+- Prevent patient-to-patient access.
+- Prevent unauthorized role escalation.
+- Prevent changing ownership fields.
+- Protect related records and child tables.
+- Audit indirect access paths.
+- Verify RPC and function permissions.
+
+Views must not accidentally bypass RLS.
+
+On supported PostgreSQL versions, evaluate "security_invoker = true" for views where appropriate.
+
+Avoid "SECURITY DEFINER" functions.
+
+If one is genuinely required:
+
+- Keep it outside exposed schemas.
+- Restrict execution privileges.
+- Validate the caller.
+- Fix the search path.
+- Document why it is necessary.
+- Run Supabase security advisors.
+
+Do not use privileged functions as shortcuts around authorization.
+
+---
+
+PART H — PHASE 6: MEDICAL DOCUMENT STORAGE
+
+Move local medical attachments to Supabase Storage.
+
+Use private buckets.
+
+Possible categories:
+
+- Patient medical records.
+- Prescriptions.
+- Laboratory reports.
+- Insurance documents.
+- Clinical attachments.
+
+Determine the actual document categories from the existing implementation.
+
+Storage security
+
+Use RLS policies on "storage.objects".
+
+Protect:
+
+- Upload.
+- Download.
+- List.
+- Move.
+- Copy.
+- Update.
+- Delete.
+- Signed URL creation.
+
+Do not assume that a private bucket alone protects the data.
+
+Validate both file metadata and actual user permissions.
+
+Requirements:
+
+- Private buckets.
+- No public patient document URLs.
+- Secure uploads.
+- Secure downloads.
+- File size limits.
+- File type validation.
+- Safe object paths.
+- Patient ownership checks.
+- Staff role authorization.
+- Short-lived signed URLs when appropriate.
+- Audit logging.
+- Document retention.
+- Secure deletion.
+
+If using upsert, ensure the appropriate INSERT, SELECT and UPDATE permissions exist.
+
+Never grant broader Storage access just to fix an upload error.
+
+Store file metadata and relationships in PostgreSQL.
+
+Do not store large document binaries in database rows.
+
+Add malware scanning where feasible and clearly document any remaining limitation.
+
+---
+
+PART I — PHASE 7: APPLICATION INTEGRATION
+
+Refactor the existing application to use Supabase without changing its business workflows.
+
+Create a centralized database access layer.
+
+Separate:
+
+- Browser client.
+- Server client.
+- Privileged administrative client, only where genuinely required.
+
+Use the current compatible Supabase JavaScript packages.
+
+Pin dependency versions and commit lockfiles.
+
+For Next.js 15:
+
+- Use "@supabase/supabase-js".
+- Use the documented "@supabase/ssr" approach.
+- Use cookie-based authentication.
+- Use "middleware.ts" for session refresh.
+- Validate server-side user claims.
+- Avoid stale-session assumptions.
+- Prevent authenticated responses from leaking through shared caching.
+
+Do not put secrets in client components.
+
+Do not create a general-purpose privileged client that is casually imported throughout the application.
+
+Routine user operations should execute under the user's authenticated context so RLS can enforce permissions.
+
+Use privileged server-side operations only for narrowly scoped administrative tasks, with independent authorization checks and audit records.
+
+Replace every SQLite-dependent operation.
+
+Verify that no SQLite dependency remains in the production execution path after migration.
+
+---
+
+PART J — PHASE 8: ENVIRONMENT VARIABLES
+
+Create one authoritative ".env.example".
+
+Use the appropriate current Supabase key types.
+
+Expected configuration may include:
+
+"NEXT_PUBLIC_SUPABASE_URL"
+
+"NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
+
+"SUPABASE_SECRET_KEY"
+
+"SMTP_HOST"
+
+"SMTP_PORT"
+
+"SMTP_USER"
+
+"SMTP_PASS"
+
+"SMTP_FROM"
+
+"WHATSAPP_CLOUD_API_TOKEN"
+
+"WHATSAPP_PHONE_NUMBER_ID"
+
+"SESSION_SECRET" only if the final architecture still requires it.
+
+Add other variables only when justified.
+
+Important:
+
+- Never expose secret keys through "NEXT_PUBLIC_".
+- Never expose service-role or secret keys to the browser.
+- Never commit real credentials.
+- Never print secrets in logs.
+- Validate required configuration.
+- Fail safely if critical production settings are missing.
+- Remove obsolete SQLite and local-storage configuration after the migration is complete and verified.
+
+Do not invent actual credentials.
+
+Tell me which values I must configure in the hosting dashboard.
+
+---
+
+PART K — PHASE 9: APPOINTMENTS AND CONCURRENCY
+
+Verify the complete booking lifecycle.
+
+Support:
+
+- Online bookings.
+- Reception bookings.
+- Doctor schedules.
+- Appointment durations.
+- Breaks.
+- Holidays.
+- Cancellations.
+- Rescheduling.
+- Check-in.
+- Waiting lists.
+- Appointment history.
+- Status changes.
+
+Prevent simultaneous booking conflicts.
+
+Use database-level constraints and transactions.
+
+Test two or more clients attempting to book the same doctor and time.
+
+Do not rely on a frontend availability check alone.
+
+Never tell a patient a booking succeeded before the database confirms it.
+
+---
+
+PART L — PHASE 10: EMR AND CLINICAL INTEGRITY
+
+Preserve all existing medical record workflows.
+
+Test:
+
+- Patient history.
+- Clinical encounters.
+- Diagnoses.
+- Notes.
+- Prescriptions.
+- Laboratory orders.
+- Results.
+- Attachments.
+- Amendments.
+- Audit history.
+
+Do not silently overwrite finalized clinical records.
+
+Implement controlled amendments and corrections.
+
+Keep records attributable to the responsible clinician.
+
+Do not allow AI-generated content to become an approved diagnosis, clinical note or prescription without the responsible clinician's review.
+
+Enforce access restrictions at the database and server layers.
+
+---
+
+PART M — PHASE 11: FINANCE AND INSURANCE
+
+Verify:
+
+- Invoice creation.
+- Invoice items.
+- Payments.
+- Partial payments.
+- Refunds.
+- Discounts.
+- Expenses.
+- Financial categories.
+- Daily reconciliation.
+- Outstanding balances.
+- Insurance policies.
+- Eligibility.
+- Authorizations.
+- GOP.
+- Claim submission.
+- Claim rejection.
+- Claim resubmission.
+- Insurer payments.
+- Claim reconciliation.
+
+Use transactional operations.
+
+Prevent duplicate payments and inconsistent balances.
+
+Do not silently delete completed financial transactions.
+
+Preserve financial history.
+
+Do not invent insurer partnerships or claim that the clinic is in a provider network without verified agreements.
+
+---
+
+PART N — PHASE 12: EMAIL, WHATSAPP AND REALTIME
+
+Audit the existing notification code.
+
+Implement actual email delivery through the configured SMTP provider.
+
+Do not mark an email as delivered when it has merely been queued or attempted.
+
+Record:
+
+- Message type.
+- Recipient.
+- Provider.
+- Provider message ID.
+- Attempt count.
+- Delivery status.
+- Failure reason.
+- Timestamps.
+
+Test WhatsApp Cloud API integration.
+
+Use approved templates when required.
+
+Use Realtime only where it provides real operational value.
+
+Examples:
+
+- Reception appointment updates.
+- Waiting list changes.
+- Operational notifications.
+
+Never broadcast confidential patient information to unauthorized clients.
+
+---
+
+PART O — PHASE 13: DATA MIGRATION AND PRIVACY
+
+Investigate the existing SQLite database files before importing anything.
+
+Previously identified paths requiring investigation include:
+
+- "data/promed.db"
+- "data/promed.db-shm"
+- "data/promed.db-wal"
+
+Do not assume that these files contain only test data.
+
+Inspect them safely.
+
+Report only record categories, approximate counts and sensitivity findings. Do not print patient names, contact information, medical notes or other personal data.
+
+Classify records into:
+
+- Test data.
+- Clinic configuration.
+- Staff accounts.
+- Patient information.
+- Appointments.
+- Clinical records.
+- Financial records.
+- Insurance records.
+- Documents.
+
+Determine whether any sensitive files have been committed to Git history.
+
+If sensitive information has been exposed:
+
+1. Restrict access.
+2. Assess the exposure.
+3. Rotate affected credentials.
+4. Remove sensitive data from Git history where appropriate.
+5. Investigate potential access.
+6. Follow applicable incident response requirements.
+7. Verify that the exposure is addressed.
+
+Making a repository private is not sufficient to erase existing copies.
+
+Migration rules
+
+If the SQLite database contains only test records, start with a clean Supabase database and approved configuration data.
+
+If it contains genuine records, prepare a separate, controlled migration plan.
+
+Never migrate real patient records without:
+
+- A verified source backup.
+- Approved data mapping.
+- A tested import process.
+- Referential integrity checks.
+- Record-count reconciliation.
+- Attachment verification.
+- Access-control testing.
+- Recovery plan.
+- Explicit approval.
+
+Never mix test records with real patient data.
+
+---
+
+PART P — PHASE 14: BACKUP AND RESTORE
+
+Implement a complete recovery strategy.
+
+Important: Supabase database backups do not contain the actual Storage objects.
+
+Therefore, database backups and medical document backups must be treated separately.
+
+Include:
+
+- Database backup strategy.
+- Independent Storage object backup.
+- Backup encryption.
+- Retention.
+- Restore procedures.
+- Recovery objectives.
+- Periodic restoration tests.
+
+Evaluate daily backups and Point-in-Time Recovery according to the chosen Supabase plan and operational requirements.
+
+Do not assume that a Free plan has the same backup capabilities as a paid plan.
+
+Do not depend on Storage object versioning as a production recovery guarantee while it remains public alpha.
+
+A backup is not verified until a restoration test succeeds.
+
+Document how the database and associated medical documents are restored together.
+
+---
+
+PART Q — PHASE 15: LEGAL AND DATA LOCATION REVIEW
+
+This is a medical application operating in Egypt.
+
+Before real patient data is introduced, assess:
+
+- Applicable Egyptian personal data protection requirements.
+- Healthcare confidentiality.
+- Data retention.
+- Patient access and consent.
+- Cross-border transfers.
+- Hosting region.
+- Contractual safeguards.
+- Incident response.
+- Access logging.
+
+Verify which Supabase regions are actually available when creating the project.
+
+Do not assume a particular region exists.
+
+Do not claim legal compliance without qualified review.
+
+Supabase hosting does not automatically make the application legally compliant.
+
+---
+
+PART R — PHASE 16: FULL TESTING
+
+Execute real automated and integration tests.
+
+Do not report tests as passed based on static code inspection.
+
+Database tests
+
+- Fresh installation.
+- Migration execution.
+- Migration history.
+- Foreign keys.
+- Unique constraints.
+- Indexes.
+- Transactions.
+- Data integrity.
+- Backup restoration.
+
+Security tests
+
+- Patient isolation.
+- Doctor permissions.
+- Receptionist restrictions.
+- Accountant restrictions.
+- Insurance coordinator restrictions.
+- Manager restrictions.
+- Super Administrator restrictions.
+- Unauthorized API calls.
+- Direct Data API access.
+- RLS policy verification.
+- Storage policy verification.
+- Privilege escalation.
+- Session revocation.
+
+Application tests
+
+- Public website.
+- Arabic RTL.
+- English LTR.
+- Online bookings.
+- Reception bookings.
+- Concurrent bookings.
+- Patient portal.
+- Staff portal.
+- EMR.
+- Prescriptions.
+- Laboratory.
+- Billing.
+- Finance.
+- Insurance.
+- Notifications.
+
+Storage tests
+
+- Upload.
+- Download.
+- Unauthorized access rejection.
+- Signed URL expiration.
+- File validation.
+- Access logging.
+- Recovery testing.
+
+Production tests
+
+- Production build.
+- Environment validation.
+- Restart behavior.
+- Session refresh.
+- Database connection handling.
+- Performance.
+- Error handling.
+- Backup restoration.
+
+Use realistic synthetic test data.
+
+Never put real patient information in public test environments.
+
+Never disable a security policy just to make a test pass.
+
+---
+
+PART S — PHASE 17: GITHUB AND CI/CD
+
+Use feature branches and pull requests.
+
+Each phase must have a clear scope.
+
+Required CI checks:
+
+- TypeScript.
+- Lint.
+- Production build.
+- Unit tests.
+- Integration tests.
+- Database migration validation.
+- RLS tests.
+- Security checks.
+
+Ensure CI uses isolated test infrastructure.
+
+Never run production migrations automatically from an unreviewed branch.
+
+The deployment workflow must verify migration status and apply approved migrations in a controlled manner.
+
+Only one coordinated deployment process should apply migrations to the production database at a time.
+
+Do not let concurrent deployment jobs apply the same migration sequence.
+
+---
+
+PART T — DOCUMENTATION
+
+Update all relevant existing Markdown files without deleting useful existing information.
+
+Deliver:
+
+1. Architecture documentation.
+2. Complete PostgreSQL schema.
+3. Migration history.
+4. Fresh installation guide.
+5. RLS documentation.
+6. PostgreSQL grants documentation.
+7. Authentication documentation.
+8. Storage security documentation.
+9. Environment variable reference.
+10. Deployment guide.
+11. Backup and restoration guide.
+12. Data migration guide.
+13. API documentation.
+14. Security report.
+15. Testing report.
+16. Outstanding issues report.
+
+The final fresh-installation schema must be complete, reproducible and authoritative.
+
+Do not maintain multiple conflicting definitions of the database schema.
+
+---
+
+PART U — EXECUTION ORDER AND APPROVAL GATES
+
+Follow this order exactly.
+
+Phase 1 — Audit
+
+Inspect the complete repository and existing database.
+
+Produce the audit report.
+
+Do not change remote resources.
+
+Phase 2 — Architecture proposal
+
+Produce the PostgreSQL design, grants, RLS policies, Storage policies and authentication migration design.
+
+Identify all uncertainties.
+
+Phase 3 — Local implementation
+
+Create migration files, database code and tests on a feature branch.
+
+Use local Supabase development wherever possible.
+
+Do not connect to production.
+
+Phase 4 — Local verification
+
+Run fresh database installation, migrations, security tests and application tests.
+
+Fix failures before continuing.
+
+Phase 5 — Review checkpoint
+
+Produce a complete report showing:
+
+- What changed.
+- Files modified.
+- Migrations created.
+- Tables created.
+- RLS policies.
+- PostgreSQL grants.
+- Storage policies.
+- Authentication changes.
+- Test results.
+- Remaining risks.
+
+Stop before applying changes to the remote Supabase project or migrating real data.
+
+Wait for explicit approval.
+
+Phase 6 — Remote staging
+
+After approval, verify the exact dedicated Promed project.
+
+Apply approved migrations to staging or a clean non-production project first.
+
+Verify the schema, grants, RLS, Auth and Storage.
+
+Phase 7 — Production readiness
+
+Perform full acceptance testing.
+
+Verify backups and restoration.
+
+Prepare a controlled production deployment plan.
+
+Phase 8 — Production launch
+
+Only proceed after the required approval and security checks.
+
+Never treat a successful build as proof that the medical platform is production-ready.
+
+---
+
+FINAL OBJECTIVE
+
+Deliver a fully functioning, bilingual, production-ready Promed Clinics platform using:
+
+- Supabase PostgreSQL.
+- Supabase Auth.
+- Supabase private Storage.
+- Secure server-side Next.js 15 integration.
+- Proper PostgreSQL grants.
+- Comprehensive Row Level Security.
+- Complete database migrations.
+- Verified backup and recovery.
+- Fully tested medical, appointment, finance and insurance workflows.
+
+Preserve the existing application and its approved design.
+
+Ensure that every application feature is correctly connected to the database and that every database operation enforces the appropriate permissions.
+
+Do not introduce real patient data until the database, RLS, Storage, authentication, migration and restoration processes have been independently verified.
+
+Begin with Phase 1 now. Produce the full audit and continue through local implementation and testing, but stop at the remote deployment approval checkpoint.

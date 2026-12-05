@@ -13,7 +13,7 @@ import {
 import { useAuth, useI18n } from '@/components/AppProviders';
 
 interface PatientRow {
-  id: number;
+  id: string;
   patient_number: string;
   full_name: string;
   full_name_ar: string | null;
@@ -23,7 +23,7 @@ interface PatientRow {
   email: string | null;
   nationality: string;
   preferred_language: 'ar' | 'en';
-  is_international: number;
+  is_international: boolean;
   created_at: string;
 }
 
@@ -36,7 +36,7 @@ interface PatientDetailPayload {
     notes: string | null;
   };
   appointments: Array<{
-    id: number;
+    id: string;
     reference_code: string;
     appointment_date: string;
     start_time: string;
@@ -55,7 +55,7 @@ interface PatientDetailPayload {
     family_history: string;
   } | null;
   encounters: Array<{
-    id: number;
+    id: string;
     encounter_date: string;
     chief_complaint: string;
     status: string;
@@ -63,7 +63,7 @@ interface PatientDetailPayload {
     doctor_ar: string;
   }>;
   invoices: Array<{
-    id: number;
+    id: string;
     invoice_number: string;
     total_piastres: number;
     paid_piastres: number;
@@ -71,14 +71,14 @@ interface PatientDetailPayload {
     status: string;
   }>;
   policies: Array<{
-    id: number;
+    id: string;
     policy_number: string;
     provider_name: string;
     provider_approval_status: string;
-    coverage_verified: number;
+    coverage_verified: boolean;
   }>;
   attachments: Array<{
-    id: number;
+    id: string;
     category: string;
     original_filename: string;
     mime_type: string;
@@ -97,7 +97,7 @@ export function PatientsModule() {
   const [intlOnly, setIntlOnly] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PatientDetailPayload | null>(null);
   const [detailErr, setDetailErr] = useState<string | null>(null);
 
@@ -118,7 +118,7 @@ export function PatientsModule() {
     isInternational: false,
     notes: '',
   });
-  const [duplicateMatches, setDuplicateMatches] = useState<Array<{ id: number; patient_number: string; full_name: string; phone: string }>>([]);
+  const [duplicateMatches, setDuplicateMatches] = useState<Array<{ id: string; patient_number: string; full_name: string; phone: string }>>([]);
   const [formMsg, setFormMsg] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
 
@@ -164,7 +164,7 @@ export function PatientsModule() {
   }, [loadPatients]);
 
   const loadPatientDetail = useCallback(
-    async (id: number) => {
+    async (id: string) => {
       setSelectedId(id);
       setDetailErr(null);
       setUploadStatus(null);
@@ -276,7 +276,7 @@ export function PatientsModule() {
     loadPatientDetail(selectedId);
   };
 
-  const downloadAttachment = async (attachmentId: number, filename: string) => {
+  const downloadAttachment = async (attachmentId: string, filename: string) => {
     const res = await authFetch(`/api/attachments/${attachmentId}`);
     if (!res.ok) return;
     const blob = await res.blob();
@@ -525,7 +525,7 @@ export function PatientsModule() {
                     <span className="font-mono text-[11px] font-bold text-[#441A8D]">
                       {p.patient_number}
                     </span>
-                    {p.is_international === 1 && (
+                    {Boolean(p.is_international) && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#206EB6]">
                         INTL
                       </span>

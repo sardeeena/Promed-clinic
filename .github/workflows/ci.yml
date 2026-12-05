@@ -1,0 +1,56 @@
+name: Promed Clinics CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Security Checks, Postgres RLS Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Static security & legacy artifact guard
+        run: |
+          if grep -rnE 'node:sqlite|promed_token|PROMED_ADMIN_PASSCODE|NEXT_PUBLIC_SUPABASE_SECRET' app components lib; then
+            echo "Forbidden legacy or secret pattern detected in source code."
+            exit 1
+          fi
+          if grep -rnE 'SUPABASE_SECRET_KEY' components/; then
+            echo "Server-only SUPABASE_SECRET_KEY referenced in client components."
+            exit 1
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Run unit, PostgreSQL migration, atomic RPC & RLS test suite
+        run: npm test
+
+      - name: Next.js production build
+        env:
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          APP_URL: http://localhost:3000
+        run: npm run build

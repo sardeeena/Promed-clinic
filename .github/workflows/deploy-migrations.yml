@@ -1,0 +1,82 @@
+name: Deploy Supabase Migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Target deployment environment
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      backup_confirmed:
+        description: Confirm verified pre-migration DB backup & storage snapshot exist
+        required: true
+        type: boolean
+        default: false
+
+# Strictly serialize database migrations per environment to avoid race conditions
+concurrency:
+  group: supabase-migrations-${{ inputs.target_environment }}
+  cancel-in-progress: false
+
+jobs:
+  apply-migrations:
+    name: Apply Approved Migrations (${{ inputs.target_environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    timeout-minutes: 15
+
+    steps:
+      - name: Verify manual backup acknowledgement for production
+        if: inputs.target_environment == 'production' && inputs.backup_confirmed != true
+        run: |
+          echo "Production migrations require verified pre-migration DB and storage backup confirmation."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Setup Node.js 22 & run migration preflight against local PGlite
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies & verify migrations + RLS locally
+        run: |
+          npm ci
+          npx --yes tsx --test lib/domain/postgres_migrations_rls.test.ts
+
+      - name: Link dedicated Supabase project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$SUPABASE_PROJECT_REF"
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Inspect remote migration history before push
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase migration list --linked
+
+      - name: Push approved migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: supabase db push --linked
+
+      - name: Confirm migration sync after push
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase migration list --linked

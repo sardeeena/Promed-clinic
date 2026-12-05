@@ -4,18 +4,21 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Plus, UserCheck } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
 
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { hasSupabasePublicConfig } from '@/lib/supabase/config';
+
 interface AppointmentRow {
-  id: number;
+  id: string;
   reference_code: string;
   appointment_date: string;
   start_time: string;
   end_time: string;
   status: string;
-  patient_id: number;
+  patient_id: string;
   patient_number: string;
   patient_name: string;
   patient_phone: string;
-  doctor_id: number;
+  doctor_id: string;
   doctor_en: string;
   doctor_ar: string;
   specialty_en: string;
@@ -47,8 +50,8 @@ export function ReceptionModule() {
   const [viewMode, setViewMode] = useState<'day' | 'week' | 'month'>('day');
   const [anchorDate, setAnchorDate] = useState(getCairoToday);
   const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
-  const [patients, setPatients] = useState<Array<{ id: number; patient_number: string; full_name: string; phone: string }>>([]);
-  const [doctors, setDoctors] = useState<Array<{ id: number; specialty_id: number; display_name_en: string; display_name_ar: string }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; patient_number: string; full_name: string; phone: string }>>([]);
+  const [doctors, setDoctors] = useState<Array<{ id: string; specialty_id: string; display_name_en: string; display_name_ar: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -104,6 +107,24 @@ export function ReceptionModule() {
   }, [loadData]);
 
   useEffect(() => {
+    if (!hasSupabasePublicConfig()) return;
+    const supabase = createSupabaseBrowserClient();
+    const channel = supabase
+      .channel('reception-live-queue')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, () => {
+        void loadData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'waiting_list_entries' }, () => {
+        void loadData();
+      })
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [loadData]);
+
+  useEffect(() => {
     if (!newBooking.doctorId || !newBooking.appointmentDate) return;
     fetch(`/api/public/availability?doctorId=${newBooking.doctorId}&date=${newBooking.appointmentDate}`)
       .then((r) => r.json())
@@ -122,13 +143,13 @@ export function ReceptionModule() {
     e.preventDefault();
     setErr(null);
     setMsg(null);
-    const doc = doctors.find((d) => d.id === Number(newBooking.doctorId));
+    const doc = doctors.find((d) => d.id === newBooking.doctorId);
     if (!doc) return;
     const res = await authFetch('/api/portal/appointments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        patientId: Number(newBooking.patientId),
+        patientId: newBooking.patientId,
         doctorId: doc.id,
         specialtyId: doc.specialty_id,
         appointmentDate: newBooking.appointmentDate,
@@ -146,7 +167,7 @@ export function ReceptionModule() {
     }
   };
 
-  const updateStatus = async (appointmentId: number, status: string) => {
+  const updateStatus = async (appointmentId: string, status: string) => {
     setErr(null);
     const res = await authFetch('/api/portal/appointments', {
       method: 'PATCH',

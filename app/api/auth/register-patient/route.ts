@@ -1,9 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
-import { hashPassword, signSessionToken, checkRateLimit } from '@/lib/auth/crypto';
-import { loadAuthenticatedUser } from '@/lib/auth/rbac';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { loadAuthenticatedUserById } from '@/lib/auth/rbac';
+import { loadDefaultBranchId } from '@/lib/public-data';
 import { normalizePhoneNumber } from '@/lib/domain/booking';
+import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 
 const RegisterPatientSchema = z.object({
@@ -15,119 +17,185 @@ const RegisterPatientSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for') ?? 'local';
-  if (!checkRateLimit(`reg_patient:${ip}`, 10, 60_000)) {
-    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
-  }
-
-  const parsed = RegisterPatientSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid registration data', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const db = getDb();
-  const normalizedEmail = parsed.data.email.trim().toLowerCase();
-  const normPhone = normalizePhoneNumber(parsed.data.phone);
-
   try {
-    const out = withTransaction(db, () => {
-      const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(normalizedEmail);
-      if (existingUser) {
-        return { error: 'An account with this email already exists.' as const };
-      }
+    const ip = getClientIp(req);
+    const allowed = await consumeRateLimit({
+      key: `reg_patient:${ip}`,
+      limit: 10,
+      windowSeconds: 60,
+    });
+    if (!allowed) {
+      return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
+    }
 
-      const role = db.prepare("SELECT id FROM roles WHERE code = 'patient'").get() as { id: number };
-      const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-      const pwHash = hashPassword(parsed.data.password);
+    const parsed = RegisterPatientSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore(
+        { error: 'Invalid registration data', issues: parsed.error.issues },
+        { status: 400 }
+      );
+    }
 
-      const userRes = db
-        .prepare(
-          `INSERT INTO users (branch_id, role_id, email, phone, full_name_en, full_name_ar, password_hash, preferred_language)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          branch.id,
-          role.id,
-          normalizedEmail,
-          parsed.data.phone.trim(),
-          parsed.data.fullName.trim(),
-          parsed.data.fullName.trim(),
-          pwHash,
-          parsed.data.preferredLanguage
-        );
-      const userId = Number(userRes.lastInsertRowid);
+    const admin = getSupabaseAdminClient();
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const normPhone = normalizePhoneNumber(parsed.data.phone);
+    const cleanName = parsed.data.fullName.trim();
+    const cleanPhone = parsed.data.phone.trim();
 
-      // Link to existing unlinked patient record if matching normalized phone, else create new patient record
-      const existingPatient = db
-        .prepare('SELECT id FROM patients WHERE phone_normalized = ? AND user_id IS NULL LIMIT 1')
-        .get(normPhone) as { id: number } | undefined;
+    const { data: existingProf } = await admin
+      .from('profiles')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
 
+    if (existingProf) {
+      return jsonNoStore({ error: 'An account with this email already exists.' }, { status: 409 });
+    }
+
+    const branchId = await loadDefaultBranchId(admin);
+    const { data: roleRow } = await admin
+      .from('roles')
+      .select('id')
+      .eq('code', 'patient')
+      .single();
+
+    if (!roleRow) {
+      return jsonNoStore({ error: 'Patient role is not seeded.' }, { status: 500 });
+    }
+
+    const { data: created, error: authErr } = await admin.auth.admin.createUser({
+      email: normalizedEmail,
+      password: parsed.data.password,
+      email_confirm: true,
+      app_metadata: { role_code: 'patient', branch_id: branchId, is_active: true },
+      user_metadata: { full_name_en: cleanName, full_name_ar: cleanName },
+    });
+
+    if (authErr || !created.user) {
+      const status = authErr?.message?.toLowerCase().includes('already') ? 409 : 400;
+      return jsonNoStore(
+        { error: authErr?.message || 'Unable to register patient account' },
+        { status }
+      );
+    }
+
+    const userId = created.user.id;
+
+    try {
+      await admin.from('profiles').insert({
+        id: userId,
+        branch_id: branchId,
+        email: normalizedEmail,
+        full_name_en: cleanName,
+        full_name_ar: cleanName,
+        phone: cleanPhone,
+        preferred_language: parsed.data.preferredLanguage,
+        is_active: true,
+        mfa_enforced: false,
+      });
+
+      await admin.from('patient_profiles').insert({
+        profile_id: userId,
+        preferred_language: parsed.data.preferredLanguage,
+      });
+
+      await admin.from('user_roles').insert({
+        profile_id: userId,
+        role_id: roleRow.id,
+        branch_id: branchId,
+        is_primary: true,
+      });
+
+      // Link existing unlinked patient record matching normalized phone, else create new record
+      const { data: existingPatient } = await admin
+        .from('patients')
+        .select('id, email')
+        .eq('phone_normalized', normPhone)
+        .is('profile_id', null)
+        .is('archived_at', null)
+        .limit(1)
+        .maybeSingle();
+
+      let patientId: string;
       if (existingPatient) {
-        db.prepare('UPDATE patients SET user_id = ?, email = COALESCE(email, ?) WHERE id = ?').run(
-          userId,
-          normalizedEmail,
-          existingPatient.id
-        );
+        await admin
+          .from('patients')
+          .update({
+            profile_id: userId,
+            email: existingPatient.email || normalizedEmail,
+          })
+          .eq('id', existingPatient.id);
+        patientId = existingPatient.id;
       } else {
-        const count = (db.prepare('SELECT COUNT(*) as cnt FROM patients').get() as { cnt: number }).cnt + 1;
-        const patNum = `PRM-P-${String(count).padStart(5, '0')}`;
-        const patRes = db
-          .prepare(
-            `INSERT INTO patients (patient_number, user_id, branch_id, full_name, phone, phone_normalized, email, preferred_language)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            patNum,
-            userId,
-            branch.id,
-            parsed.data.fullName.trim(),
-            parsed.data.phone.trim(),
-            normPhone,
-            normalizedEmail,
-            parsed.data.preferredLanguage
-          );
-        const patientId = Number(patRes.lastInsertRowid);
-        db.prepare('INSERT INTO patient_medical_history (patient_id) VALUES (?)').run(patientId);
+        const suffix = userId.slice(0, 8).toUpperCase();
+        const { data: newPat, error: patErr } = await admin
+          .from('patients')
+          .insert({
+            patient_number: `PRM-P-${suffix}`,
+            profile_id: userId,
+            branch_id: branchId,
+            full_name: cleanName,
+            phone: cleanPhone,
+            phone_normalized: normPhone,
+            email: normalizedEmail,
+            preferred_language: parsed.data.preferredLanguage,
+            created_by: userId,
+          })
+          .select('id')
+          .single();
+
+        if (patErr || !newPat) {
+          throw new Error(patErr?.message || 'Failed to create patient record');
+        }
+        patientId = newPat.id;
+
+        await admin.from('patient_medical_histories').insert({ patient_id: patientId });
       }
 
-      const authUser = loadAuthenticatedUser(db, userId)!;
-      recordAuditLog(db, {
+      await admin.from('patient_consents').insert({
+        patient_id: patientId,
+        consent_type: 'portal_access',
+        consent_version: 'v1',
+        granted: true,
+        captured_by: userId,
+        ip_address: ip,
+      });
+
+      const supabase = await createSupabaseServerClient();
+      await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: parsed.data.password,
+      });
+
+      const authUser = await loadAuthenticatedUserById(userId);
+      await recordAuditLog({
         user: authUser,
         action: 'PATIENT_PORTAL_REGISTER',
         entityType: 'patient',
-        entityId: authUser.patient_id,
+        entityId: patientId,
         summary: `Patient portal account registered (${normalizedEmail}).`,
         ipAddress: ip,
       });
-      return { authUser };
-    });
 
-    if ('error' in out) {
-      return NextResponse.json({ error: out.error }, { status: 409 });
+      return jsonNoStore({
+        user: authUser
+          ? {
+              id: authUser.id,
+              email: authUser.email,
+              full_name_en: authUser.full_name_en,
+              full_name_ar: authUser.full_name_ar,
+              role_code: authUser.role_code,
+              branch_id: authUser.branch_id,
+              patient_id: authUser.patient_id,
+              permissions: Array.from(authUser.permissions),
+            }
+          : null,
+      });
+    } catch (innerErr) {
+      await admin.auth.admin.deleteUser(userId).catch(() => {});
+      throw innerErr;
     }
-
-    const token = signSessionToken({
-      uid: out.authUser.id,
-      email: out.authUser.email,
-      role: out.authUser.role_code,
-    });
-
-    return NextResponse.json({
-      token,
-      user: {
-        id: out.authUser.id,
-        email: out.authUser.email,
-        full_name_en: out.authUser.full_name_en,
-        full_name_ar: out.authUser.full_name_ar,
-        role_code: out.authUser.role_code,
-        patient_id: out.authUser.patient_id,
-        permissions: Array.from(out.authUser.permissions),
-      },
-    });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Registration failed' },
-      { status: 500 }
-    );
+    return handleApiError(err, 'Registration failed');
   }
 }

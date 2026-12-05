@@ -34,17 +34,17 @@ interface DashboardPayload {
     newInternationalEnquiries: number;
   };
   availableDoctorsToday: Array<{
-    id: number;
+    id: string;
     display_name_en: string;
     display_name_ar: string;
     specialty_en: string;
     specialty_ar: string;
     start_time: string;
     end_time: string;
-    on_leave: number;
+    on_leave: boolean;
   }>;
   todayAppointments: Array<{
-    id: number;
+    id: string;
     reference_code: string;
     start_time: string;
     status: string;

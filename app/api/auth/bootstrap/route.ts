@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
-import { hashPassword, signSessionToken, checkRateLimit } from '@/lib/auth/crypto';
-import { loadAuthenticatedUser } from '@/lib/auth/rbac';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { loadAuthenticatedUserById } from '@/lib/auth/rbac';
+import { loadDefaultBranchId } from '@/lib/public-data';
+import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 
 const BootstrapSchema = z.object({
@@ -13,89 +15,112 @@ const BootstrapSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for') ?? 'local';
-  if (!checkRateLimit(`bootstrap:${ip}`, 10, 60_000)) {
-    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
-  }
-
-  if (process.env.PROMED_ADMIN_PASSCODE?.trim()) {
-    return NextResponse.json(
-      { error: 'Bootstrap locked because PROMED_ADMIN_PASSCODE is configured.' },
-      { status: 403 }
-    );
-  }
-
-  const parsed = BootstrapSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid setup details', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const db = getDb();
-  const result = withTransaction(db, () => {
-    const existingAdmin = (
-      db
-        .prepare(
-          `SELECT COUNT(*) as cnt FROM users u
-           JOIN roles r ON r.id = u.role_id
-           WHERE r.code = 'super_admin' AND u.is_active = 1`
-        )
-        .get() as { cnt: number }
-    ).cnt;
-
-    if (existingAdmin > 0) {
-      return { locked: true as const };
+  try {
+    const ip = getClientIp(req);
+    const allowed = await consumeRateLimit({
+      key: `bootstrap:${ip}`,
+      limit: 10,
+      windowSeconds: 60,
+    });
+    if (!allowed) {
+      return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
     }
 
-    const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-    const role = db.prepare("SELECT id FROM roles WHERE code = 'super_admin'").get() as { id: number };
-    const passwordHash = hashPassword(parsed.data.password);
-
-    const ins = db
-      .prepare(
-        `INSERT INTO users (branch_id, role_id, email, full_name_en, full_name_ar, password_hash, preferred_language)
-         VALUES (?, ?, ?, ?, ?, ?, 'ar')`
-      )
-      .run(
-        branch.id,
-        role.id,
-        parsed.data.email.trim().toLowerCase(),
-        parsed.data.fullNameEn.trim(),
-        parsed.data.fullNameAr.trim(),
-        passwordHash
+    const parsed = BootstrapSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore(
+        { error: 'Invalid setup details', issues: parsed.error.issues },
+        { status: 400 }
       );
+    }
 
-    const userId = Number(ins.lastInsertRowid);
-    const authUser = loadAuthenticatedUser(db, userId)!;
-    recordAuditLog(db, {
+    const admin = getSupabaseAdminClient();
+    const { data: state } = await admin
+      .from('app_bootstrap_state')
+      .select('super_admin_claimed')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (state?.super_admin_claimed) {
+      return jsonNoStore(
+        { error: 'Super Administrator bootstrap is permanently locked.' },
+        { status: 409 }
+      );
+    }
+
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const branchId = await loadDefaultBranchId(admin);
+
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email: normalizedEmail,
+      password: parsed.data.password,
+      email_confirm: true,
+      app_metadata: { role_code: 'super_admin', branch_id: branchId, is_active: true },
+      user_metadata: {
+        full_name_en: parsed.data.fullNameEn.trim(),
+        full_name_ar: parsed.data.fullNameAr.trim(),
+      },
+    });
+
+    if (createErr || !created.user) {
+      return jsonNoStore(
+        { error: createErr?.message || 'Unable to create initial administrator account' },
+        { status: 400 }
+      );
+    }
+
+    const { error: claimErr } = await admin.rpc('claim_first_super_admin', {
+      p_profile_id: created.user.id,
+      p_branch_id: branchId,
+      p_email: normalizedEmail,
+      p_full_name_en: parsed.data.fullNameEn.trim(),
+      p_full_name_ar: parsed.data.fullNameAr.trim(),
+    });
+
+    if (claimErr) {
+      await admin.auth.admin.deleteUser(created.user.id).catch(() => {});
+      return jsonNoStore({ error: claimErr.message }, { status: 409 });
+    }
+
+    const supabase = await createSupabaseServerClient();
+    const { error: signInErr } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: parsed.data.password,
+    });
+    if (signInErr) {
+      return jsonNoStore({ error: signInErr.message }, { status: 401 });
+    }
+
+    const authUser = await loadAuthenticatedUserById(created.user.id, { aal: 'aal1', mfaVerified: false });
+    if (!authUser) {
+      return jsonNoStore({ error: 'Profile initialization failed' }, { status: 500 });
+    }
+
+    await recordAuditLog({
       user: authUser,
       action: 'ADMIN_BOOTSTRAP',
-      entityType: 'user',
-      entityId: userId,
-      summary: 'Initial Super Administrator account claimed and secured.',
+      entityType: 'profile',
+      entityId: authUser.id,
+      summary: 'Initial Super Administrator account claimed via one-time Supabase bootstrap.',
       ipAddress: ip,
     });
-    return { locked: false as const, authUser };
-  });
 
-  if (result.locked) {
-    return NextResponse.json({ error: 'Super Administrator is already configured.' }, { status: 409 });
+    return jsonNoStore({
+      user: {
+        id: authUser.id,
+        email: authUser.email,
+        full_name_en: authUser.full_name_en,
+        full_name_ar: authUser.full_name_ar,
+        role_code: authUser.role_code,
+        branch_id: authUser.branch_id,
+        doctor_id: authUser.doctor_id,
+        patient_id: authUser.patient_id,
+        mfa_enforced: authUser.mfa_enforced,
+        mfa_enabled: false,
+        permissions: Array.from(authUser.permissions),
+      },
+    });
+  } catch (err) {
+    return handleApiError(err, 'Bootstrap failed');
   }
-
-  const token = signSessionToken({
-    uid: result.authUser.id,
-    email: result.authUser.email,
-    role: result.authUser.role_code,
-  });
-
-  return NextResponse.json({
-    token,
-    user: {
-      id: result.authUser.id,
-      email: result.authUser.email,
-      full_name_en: result.authUser.full_name_en,
-      full_name_ar: result.authUser.full_name_ar,
-      role_code: result.authUser.role_code,
-      permissions: Array.from(result.authUser.permissions),
-    },
-  });
 }

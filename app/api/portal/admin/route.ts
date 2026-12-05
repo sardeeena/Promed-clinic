@@ -1,88 +1,181 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, hasAnyPermission, hasPermission } from '@/lib/auth/rbac';
-import { hashPassword } from '@/lib/auth/crypto';
+import { loadDefaultBranchId } from '@/lib/public-data';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasAnyPermission(user, ['admin:settings', 'admin:users', 'cms:manage', 'audit:read'])) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
-  const mode = req.nextUrl.searchParams.get('mode');
-  if (mode === 'backup') {
-    if (!hasPermission(user, 'admin:settings')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyPermission(auth.user, ['admin:settings', 'admin:users', 'cms:manage', 'audit:read'])) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
     }
-    const tables = (
-      db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC`)
-        .all() as Array<{ name: string }>
-    ).map((t) => t.name);
 
-    const dump: Record<string, unknown[]> = {};
-    for (const table of tables) {
-      if (table === 'users') {
-        dump[table] = db
-          .prepare('SELECT id, branch_id, role_id, email, phone, full_name_en, full_name_ar, preferred_language, is_active, created_at FROM users')
-          .all();
-      } else {
-        dump[table] = db.prepare(`SELECT * FROM "${table}"`).all();
+    const admin = getSupabaseAdminClient();
+    const mode = req.nextUrl.searchParams.get('mode');
+
+    if (mode === 'backup') {
+      if (!hasPermission(auth.user, 'admin:settings')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
       }
+
+      const exportTables = [
+        'organizations',
+        'branches',
+        'roles',
+        'permissions',
+        'role_permissions',
+        'system_settings',
+        'specialties',
+        'services',
+        'doctors',
+        'doctor_schedules',
+        'doctor_leaves',
+        'holidays',
+        'patients',
+        'patient_medical_histories',
+        'appointments',
+        'waiting_list_entries',
+        'clinical_encounters',
+        'diagnoses',
+        'clinical_record_amendments',
+        'prescriptions',
+        'prescription_items',
+        'laboratory_orders',
+        'laboratory_results',
+        'medical_attachments',
+        'insurance_providers',
+        'insurance_plans',
+        'patient_insurance_policies',
+        'eligibility_checks',
+        'authorizations',
+        'guarantees_of_payment',
+        'invoices',
+        'invoice_items',
+        'payments',
+        'refunds',
+        'expenses',
+        'daily_reconciliations',
+        'insurance_claims',
+        'international_enquiries',
+        'notification_templates',
+        'articles',
+        'faqs',
+      ] as const;
+
+      const results = await Promise.all(
+        exportTables.map(async (table) => {
+          const { data } = await admin.from(table).select('*');
+          return [table, data ?? []] as const;
+        })
+      );
+
+      const { data: profData } = await admin
+        .from('profiles')
+        .select('id, branch_id, email, phone, full_name_en, full_name_ar, preferred_language, is_active, mfa_enforced, created_at');
+
+      const dump: Record<string, unknown[]> = {
+        profiles: profData ?? [],
+      };
+      for (const [table, rows] of results) {
+        dump[table] = rows;
+      }
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'DATABASE_BACKUP_EXPORTED',
+        entityType: 'system',
+        summary: `Exported verified JSON database snapshot (${Object.keys(dump).length} tables; private Storage objects backed up separately).`,
+      });
+
+      return jsonNoStore({
+        exportedAt: new Date().toISOString(),
+        tablesCount: Object.keys(dump).length,
+        storageNote: 'Private Supabase Storage buckets must be backed up separately alongside this logical JSON export.',
+        dump,
+      });
     }
-    recordAuditLog(db, {
-      user,
-      action: 'DATABASE_BACKUP_EXPORTED',
-      entityType: 'system',
-      summary: `Exported verified JSON database backup (${tables.length} tables).`,
+
+    const canUsers = hasPermission(auth.user, 'admin:users');
+    const canAudit = hasPermission(auth.user, 'audit:read');
+
+    const [
+      { data: settings },
+      { data: specialties },
+      { data: serviceRows },
+      { data: articles },
+      { data: faqs },
+      { data: roles },
+      usersRes,
+      auditRes,
+    ] = await Promise.all([
+      admin.from('system_settings').select('*').order('key', { ascending: true }),
+      admin.from('specialties').select('*').order('display_order', { ascending: true }),
+      admin
+        .from('services')
+        .select('*, specialties!inner(name_en, name_ar)')
+        .order('specialty_id')
+        .order('code'),
+      admin.from('articles').select('*').order('published_at', { ascending: false }),
+      admin.from('faqs').select('*').order('display_order', { ascending: true }),
+      admin.from('roles').select('*').order('code', { ascending: true }),
+      canUsers
+        ? admin
+            .from('profiles')
+            .select('id, email, phone, full_name_en, full_name_ar, is_active, mfa_enforced, last_login_at, created_at, user_roles(is_primary, roles(code, name_en, name_ar))')
+            .order('created_at', { ascending: true })
+        : Promise.resolve({ data: [] }),
+      canAudit
+        ? admin.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(150)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const services = (serviceRows ?? []).map((sv) => {
+      const sp = sv.specialties as unknown as { name_en: string; name_ar: string };
+      return {
+        ...sv,
+        specialty_en: sp.name_en,
+        specialty_ar: sp.name_ar,
+      };
     });
-    return NextResponse.json({ exportedAt: new Date().toISOString(), tablesCount: tables.length, dump });
+
+    const users = (usersRes.data ?? []).map((u: Record<string, unknown>) => {
+      const urArr = Array.isArray(u.user_roles) ? u.user_roles : [];
+      const primary =
+        (urArr.find((ur: { is_primary?: boolean }) => ur.is_primary) ?? urArr[0]) as
+          | { roles?: { code?: string; name_en?: string; name_ar?: string } }
+          | undefined;
+      return {
+        id: u.id,
+        email: u.email,
+        phone: u.phone,
+        full_name_en: u.full_name_en,
+        full_name_ar: u.full_name_ar,
+        is_active: u.is_active,
+        mfa_enabled: u.mfa_enforced,
+        last_login_at: u.last_login_at,
+        role_code: primary?.roles?.code ?? 'patient',
+        role_en: primary?.roles?.name_en ?? 'Patient',
+        role_ar: primary?.roles?.name_ar ?? 'مريض',
+      };
+    });
+
+    return jsonNoStore({
+      settings: settings ?? [],
+      specialties: specialties ?? [],
+      services,
+      articles: articles ?? [],
+      faqs: faqs ?? [],
+      users,
+      roles: roles ?? [],
+      auditLogs: auditRes.data ?? [],
+    });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load admin workspace');
   }
-
-  const settings = db.prepare('SELECT * FROM clinic_settings ORDER BY category, key').all();
-  const specialties = db.prepare('SELECT * FROM specialties ORDER BY display_order, id').all();
-  const services = db
-    .prepare(
-      `SELECT sv.*, sp.name_en as specialty_en, sp.name_ar as specialty_ar
-       FROM services sv JOIN specialties sp ON sp.id = sv.specialty_id
-       ORDER BY sv.specialty_id, sv.id`
-    )
-    .all();
-  const articles = db.prepare('SELECT * FROM articles ORDER BY published_at DESC').all();
-  const faqs = db.prepare('SELECT * FROM faqs ORDER BY display_order, id').all();
-
-  const users = hasPermission(user, 'admin:users')
-    ? db
-        .prepare(
-          `SELECT u.id, u.email, u.phone, u.full_name_en, u.full_name_ar, u.is_active, u.mfa_enabled, u.last_login_at,
-                  r.code as role_code, r.name_en as role_en, r.name_ar as role_ar
-           FROM users u JOIN roles r ON r.id = u.role_id
-           ORDER BY u.id ASC`
-        )
-        .all()
-    : [];
-
-  const roles = db.prepare('SELECT * FROM roles ORDER BY id ASC').all();
-  const auditLogs = hasPermission(user, 'audit:read')
-    ? db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 150').all()
-    : [];
-
-  const migrations = db.prepare('SELECT * FROM schema_migrations ORDER BY version ASC').all();
-
-  return NextResponse.json({
-    settings,
-    specialties,
-    services,
-    articles,
-    faqs,
-    users,
-    roles,
-    auditLogs,
-    migrations,
-  });
 }
 
 const AdminActionSchema = z.discriminatedUnion('action', [
@@ -94,7 +187,7 @@ const AdminActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('upsert_specialty'),
-    id: z.number().int().positive().optional(),
+    id: z.string().uuid().optional(),
     slug: z.string().min(2).max(80),
     nameEn: z.string().min(2).max(140),
     nameAr: z.string().min(2).max(140),
@@ -107,20 +200,19 @@ const AdminActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('upsert_service'),
-    id: z.number().int().positive().optional(),
-    specialtyId: z.number().int().positive(),
+    id: z.string().uuid().optional(),
+    specialtyId: z.string().uuid(),
     code: z.string().min(2).max(40),
     nameEn: z.string().min(2).max(160),
     nameAr: z.string().min(2).max(160),
-    serviceType: z.enum(['consultation', 'procedure', 'lab_test', 'package']).default('consultation'),
     defaultPricePiastres: z.number().int().min(0),
-    durationMinutes: z.number().int().min(5).max(180).default(30),
+    durationMinutes: z.number().int().min(5).max(240).default(30),
     isActive: z.boolean().default(true),
   }),
   z.object({
     action: z.literal('upsert_article'),
-    id: z.number().int().positive().optional(),
-    specialtyId: z.number().int().positive().nullable().optional(),
+    id: z.string().uuid().optional(),
+    specialtyId: z.string().uuid().nullable().optional(),
     slug: z.string().min(2).max(120),
     titleEn: z.string().min(3).max(200),
     titleAr: z.string().min(3).max(200),
@@ -145,220 +237,244 @@ const AdminActionSchema = z.discriminatedUnion('action', [
     ]),
     password: z.string().min(8).max(128),
     phone: z.string().max(30).optional(),
-    linkDoctorId: z.number().int().positive().optional(),
+    linkDoctorId: z.string().uuid().optional(),
   }),
   z.object({
     action: z.literal('toggle_user_active'),
-    userId: z.number().int().positive(),
+    userId: z.string().uuid(),
     isActive: z.boolean(),
   }),
 ]);
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
 
-  const parsed = AdminActionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid admin payload', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const p = parsed.data;
-
-  if (p.action === 'update_setting') {
-    if (!hasPermission(user, 'admin:settings')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    db.prepare(
-      `UPDATE clinic_settings SET value = ?, verification_status = ?, updated_by = ?, updated_at = datetime('now') WHERE key = ?`
-    ).run(p.value, p.verificationStatus, user.id, p.key);
-    recordAuditLog(db, {
-      user,
-      action: 'CLINIC_SETTING_UPDATED',
-      entityType: 'clinic_setting',
-      entityId: p.key,
-      summary: `Updated setting '${p.key}' (${p.verificationStatus})`,
-    });
-    return NextResponse.json({ ok: true });
-  }
-
-  if (p.action === 'upsert_specialty') {
-    if (!hasPermission(user, 'cms:manage')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    if (p.id) {
-      db.prepare(
-        `UPDATE specialties SET slug = ?, name_en = ?, name_ar = ?, short_desc_en = ?, short_desc_ar = ?, overview_en = ?, overview_ar = ?, icon_key = ?, is_active = ? WHERE id = ?`
-      ).run(
-        p.slug.trim(),
-        p.nameEn.trim(),
-        p.nameAr.trim(),
-        p.shortDescEn.trim(),
-        p.shortDescAr.trim(),
-        p.overviewEn.trim(),
-        p.overviewAr.trim(),
-        p.iconKey,
-        p.isActive ? 1 : 0,
-        p.id
-      );
-      return NextResponse.json({ specialtyId: p.id });
+    const parsed = AdminActionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid admin payload', issues: parsed.error.issues }, { status: 400 });
     }
-    const res = db
-      .prepare(
-        `INSERT INTO specialties (slug, name_en, name_ar, short_desc_en, short_desc_ar, overview_en, overview_ar, icon_key, is_active, display_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 99)`
-      )
-      .run(
-        p.slug.trim(),
-        p.nameEn.trim(),
-        p.nameAr.trim(),
-        p.shortDescEn.trim(),
-        p.shortDescAr.trim(),
-        p.overviewEn.trim(),
-        p.overviewAr.trim(),
-        p.iconKey,
-        p.isActive ? 1 : 0
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'SPECIALTY_SAVED',
-      entityType: 'specialty',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Saved specialty ${p.nameEn}`,
-    });
-    return NextResponse.json({ specialtyId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
 
-  if (p.action === 'upsert_service') {
-    if (!hasPermission(user, 'cms:manage')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    if (p.id) {
-      db.prepare(
-        `UPDATE services SET specialty_id = ?, code = ?, name_en = ?, name_ar = ?, service_type = ?, default_price_piastres = ?, duration_minutes = ?, is_active = ? WHERE id = ?`
-      ).run(
-        p.specialtyId,
-        p.code.trim().toUpperCase(),
-        p.nameEn.trim(),
-        p.nameAr.trim(),
-        p.serviceType,
-        p.defaultPricePiastres,
-        p.durationMinutes,
-        p.isActive ? 1 : 0,
-        p.id
-      );
-      return NextResponse.json({ serviceId: p.id });
-    }
-    const res = db
-      .prepare(
-        `INSERT INTO services (specialty_id, code, name_en, name_ar, service_type, default_price_piastres, duration_minutes, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        p.specialtyId,
-        p.code.trim().toUpperCase(),
-        p.nameEn.trim(),
-        p.nameAr.trim(),
-        p.serviceType,
-        p.defaultPricePiastres,
-        p.durationMinutes,
-        p.isActive ? 1 : 0
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'SERVICE_SAVED',
-      entityType: 'service',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Saved service ${p.code} (${p.nameEn})`,
-    });
-    return NextResponse.json({ serviceId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
+    const p = parsed.data;
+    const admin = getSupabaseAdminClient();
 
-  if (p.action === 'upsert_article') {
-    if (!hasPermission(user, 'cms:manage')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    if (p.id) {
-      db.prepare(
-        `UPDATE articles SET specialty_id = ?, slug = ?, title_en = ?, title_ar = ?, summary_en = ?, summary_ar = ?, content_en = ?, content_ar = ?, is_published = ?, updated_at = datetime('now') WHERE id = ?`
-      ).run(
-        p.specialtyId ?? null,
-        p.slug.trim(),
-        p.titleEn.trim(),
-        p.titleAr.trim(),
-        p.summaryEn.trim(),
-        p.summaryAr.trim(),
-        p.contentEn.trim(),
-        p.contentAr.trim(),
-        p.isPublished ? 1 : 0,
-        p.id
-      );
-      return NextResponse.json({ articleId: p.id });
-    }
-    const res = db
-      .prepare(
-        `INSERT INTO articles (specialty_id, slug, title_en, title_ar, summary_en, summary_ar, content_en, content_ar, is_published)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        p.specialtyId ?? null,
-        p.slug.trim(),
-        p.titleEn.trim(),
-        p.titleAr.trim(),
-        p.summaryEn.trim(),
-        p.summaryAr.trim(),
-        p.contentEn.trim(),
-        p.contentAr.trim(),
-        p.isPublished ? 1 : 0
-      );
-    return NextResponse.json({ articleId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
+    if (p.action === 'update_setting') {
+      if (!hasPermission(auth.user, 'admin:settings')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      const { error: setErr } = await admin
+        .from('system_settings')
+        .update({
+          value: p.value,
+          verification_status: p.verificationStatus,
+          updated_by: auth.user.id,
+        })
+        .eq('key', p.key);
+      if (setErr) return jsonNoStore({ error: setErr.message }, { status: 400 });
 
-  if (p.action === 'create_staff_user') {
-    if (!hasPermission(user, 'admin:users')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    const roleRow = db.prepare('SELECT id FROM roles WHERE code = ?').get(p.roleCode) as { id: number } | undefined;
-    const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-    if (!roleRow) return NextResponse.json({ error: 'Role not found' }, { status: 400 });
-
-    try {
-      const res = db
-        .prepare(
-          `INSERT INTO users (branch_id, role_id, email, phone, full_name_en, full_name_ar, password_hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          branch.id,
-          roleRow.id,
-          p.email.trim().toLowerCase(),
-          p.phone ?? null,
-          p.fullNameEn.trim(),
-          p.fullNameAr.trim(),
-          hashPassword(p.password)
-        );
-      const userId = Number(res.lastInsertRowid);
-      if (p.roleCode === 'doctor' && p.linkDoctorId) {
-        db.prepare('UPDATE doctors SET user_id = ? WHERE id = ?').run(userId, p.linkDoctorId);
-      }
-      recordAuditLog(db, {
-        user,
-        action: 'STAFF_USER_CREATED',
-        entityType: 'user',
-        entityId: userId,
-        summary: `Created ${p.roleCode} account (${p.email.trim().toLowerCase()})`,
+      await recordAuditLog({
+        user: auth.user,
+        action: 'CLINIC_SETTING_UPDATED',
+        entityType: 'system_setting',
+        entityId: p.key,
+        summary: `Updated setting '${p.key}' (${p.verificationStatus})`,
       });
-      return NextResponse.json({ userId }, { status: 201 });
-    } catch {
-      return NextResponse.json({ error: 'Email already exists' }, { status: 409 });
+      return jsonNoStore({ ok: true });
     }
-  }
 
-  if (!hasPermission(user, 'admin:users')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  if (p.userId === user.id && !p.isActive) {
-    return NextResponse.json({ error: 'Cannot deactivate your own signed-in account.' }, { status: 400 });
+    if (p.action === 'upsert_specialty') {
+      if (!hasPermission(auth.user, 'cms:manage')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      const row = {
+        slug: p.slug.trim(),
+        name_en: p.nameEn.trim(),
+        name_ar: p.nameAr.trim(),
+        short_desc_en: p.shortDescEn.trim(),
+        short_desc_ar: p.shortDescAr.trim(),
+        overview_en: p.overviewEn.trim(),
+        overview_ar: p.overviewAr.trim(),
+        icon_key: p.iconKey,
+        is_active: p.isActive,
+      };
+      if (p.id) {
+        const { error: updErr } = await admin.from('specialties').update(row).eq('id', p.id);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+        return jsonNoStore({ specialtyId: p.id });
+      }
+      const { data: created, error: insErr } = await admin
+        .from('specialties')
+        .insert({ ...row, display_order: 99 })
+        .select('id')
+        .single();
+      if (insErr || !created) return jsonNoStore({ error: insErr?.message || 'Unable to save specialty' }, { status: 400 });
+      await recordAuditLog({
+        user: auth.user,
+        action: 'SPECIALTY_SAVED',
+        entityType: 'specialty',
+        entityId: created.id,
+        summary: `Saved specialty ${p.nameEn}`,
+      });
+      return jsonNoStore({ specialtyId: created.id }, { status: 201 });
+    }
+
+    if (p.action === 'upsert_service') {
+      if (!hasPermission(auth.user, 'cms:manage')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      const row = {
+        specialty_id: p.specialtyId,
+        code: p.code.trim().toUpperCase(),
+        name_en: p.nameEn.trim(),
+        name_ar: p.nameAr.trim(),
+        default_price_piastres: p.defaultPricePiastres,
+        duration_minutes: p.durationMinutes,
+        is_active: p.isActive,
+      };
+      if (p.id) {
+        const { error: updErr } = await admin.from('services').update(row).eq('id', p.id);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+        return jsonNoStore({ serviceId: p.id });
+      }
+      const { data: created, error: insErr } = await admin.from('services').insert(row).select('id').single();
+      if (insErr || !created) return jsonNoStore({ error: insErr?.message || 'Unable to save service' }, { status: 400 });
+      await recordAuditLog({
+        user: auth.user,
+        action: 'SERVICE_SAVED',
+        entityType: 'service',
+        entityId: created.id,
+        summary: `Saved service ${p.code} (${p.nameEn})`,
+      });
+      return jsonNoStore({ serviceId: created.id }, { status: 201 });
+    }
+
+    if (p.action === 'upsert_article') {
+      if (!hasPermission(auth.user, 'cms:manage')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      const row = {
+        specialty_id: p.specialtyId ?? null,
+        slug: p.slug.trim(),
+        title_en: p.titleEn.trim(),
+        title_ar: p.titleAr.trim(),
+        summary_en: p.summaryEn.trim(),
+        summary_ar: p.summaryAr.trim(),
+        content_en: p.contentEn.trim(),
+        content_ar: p.contentAr.trim(),
+        is_published: p.isPublished,
+        published_at: p.isPublished ? new Date().toISOString() : null,
+        author_profile_id: auth.user.id,
+      };
+      if (p.id) {
+        const { error: updErr } = await admin.from('articles').update(row).eq('id', p.id);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+        return jsonNoStore({ articleId: p.id });
+      }
+      const { data: created, error: insErr } = await admin.from('articles').insert(row).select('id').single();
+      if (insErr || !created) return jsonNoStore({ error: insErr?.message || 'Unable to save article' }, { status: 400 });
+      return jsonNoStore({ articleId: created.id }, { status: 201 });
+    }
+
+    if (p.action === 'create_staff_user') {
+      if (!hasPermission(auth.user, 'admin:users')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      const normalizedEmail = p.email.trim().toLowerCase();
+      const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+      const { data: roleRow } = await admin.from('roles').select('id').eq('code', p.roleCode).maybeSingle();
+      if (!roleRow) return jsonNoStore({ error: 'Role not found' }, { status: 400 });
+
+      const { data: authCreated, error: authErr } = await admin.auth.admin.createUser({
+        email: normalizedEmail,
+        password: p.password,
+        email_confirm: true,
+        user_metadata: {
+          full_name_en: p.fullNameEn.trim(),
+          full_name_ar: p.fullNameAr.trim(),
+          role_code: p.roleCode,
+        },
+      });
+
+      if (authErr || !authCreated.user) {
+        return jsonNoStore({ error: authErr?.message || 'Email already exists or unable to create user' }, { status: 409 });
+      }
+
+      const newUserId = authCreated.user.id;
+      const mfaRequired = ['super_admin', 'clinic_manager', 'doctor'].includes(p.roleCode);
+
+      try {
+        const { error: profErr } = await admin.from('profiles').insert({
+          id: newUserId,
+          branch_id: branchId,
+          email: normalizedEmail,
+          phone: p.phone?.trim() || null,
+          full_name_en: p.fullNameEn.trim(),
+          full_name_ar: p.fullNameAr.trim(),
+          is_active: true,
+          mfa_enforced: mfaRequired,
+          requires_password_reset: true,
+        });
+        if (profErr) throw profErr;
+
+        const { error: stfErr } = await admin.from('staff_profiles').insert({
+          profile_id: newUserId,
+          branch_id: branchId,
+          job_title_en: p.roleCode,
+          is_active: true,
+        });
+        if (stfErr) throw stfErr;
+
+        const { error: urErr } = await admin.from('user_roles').insert({
+          profile_id: newUserId,
+          role_id: roleRow.id,
+          branch_id: branchId,
+          is_primary: true,
+          assigned_by: auth.user.id,
+        });
+        if (urErr) throw urErr;
+
+        if (p.roleCode === 'doctor' && p.linkDoctorId) {
+          await admin.from('doctors').update({ profile_id: newUserId }).eq('id', p.linkDoctorId);
+        }
+      } catch (err) {
+        await admin.auth.admin.deleteUser(newUserId);
+        return jsonNoStore({ error: err instanceof Error ? err.message : 'Unable to provision staff profile' }, { status: 400 });
+      }
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'STAFF_USER_CREATED',
+        entityType: 'profile',
+        entityId: newUserId,
+        summary: `Created ${p.roleCode} Supabase Auth & RBAC account (${normalizedEmail})`,
+      });
+      return jsonNoStore({ userId: newUserId }, { status: 201 });
+    }
+
+    if (!hasPermission(auth.user, 'admin:users')) return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    if (p.userId === auth.user.id && !p.isActive) {
+      return jsonNoStore({ error: 'Cannot deactivate your own signed-in account.' }, { status: 400 });
+    }
+
+    await Promise.all([
+      admin
+        .from('profiles')
+        .update({
+          is_active: p.isActive,
+          deactivated_at: p.isActive ? null : new Date().toISOString(),
+          deactivated_reason: p.isActive ? null : `Deactivated by ${auth.user.email}`,
+        })
+        .eq('id', p.userId),
+      admin.from('staff_profiles').update({ is_active: p.isActive }).eq('profile_id', p.userId),
+      !p.isActive
+        ? admin.from('user_sessions').update({ revoked_at: new Date().toISOString() }).eq('profile_id', p.userId)
+        : Promise.resolve(),
+      admin.auth.admin.updateUserById(p.userId, {
+        ban_duration: p.isActive ? 'none' : '876000h',
+      }),
+    ]);
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'STAFF_USER_STATUS_CHANGED',
+      entityType: 'profile',
+      entityId: p.userId,
+      summary: `Set user ${p.userId} active=${p.isActive}`,
+    });
+
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return handleApiError(err, 'Unable to process admin action');
   }
-  db.prepare('UPDATE users SET is_active = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
-    p.isActive ? 1 : 0,
-    p.userId
-  );
-  recordAuditLog(db, {
-    user,
-    action: 'STAFF_USER_STATUS_CHANGED',
-    entityType: 'user',
-    entityId: p.userId,
-    summary: `Set user #${p.userId} active=${p.isActive}`,
-  });
-  return NextResponse.json({ ok: true });
 }

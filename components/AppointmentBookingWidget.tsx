@@ -5,15 +5,15 @@ import { ArrowLeft, ArrowRight, Calendar, CheckCircle2, Clock } from 'lucide-rea
 import { useI18n } from './AppProviders';
 
 export interface BookingSpecialty {
-  id: number;
+  id: string;
   slug: string;
   name_en: string;
   name_ar: string;
 }
 
 export interface BookingDoctor {
-  id: number;
-  specialty_id: number;
+  id: string;
+  specialty_id: string;
   display_name_en: string;
   display_name_ar: string;
 }
@@ -45,13 +45,13 @@ export function AppointmentBookingWidget({
 }: {
   specialties: BookingSpecialty[];
   doctors: BookingDoctor[];
-  initialSpecialtyId?: number;
-  initialDoctorId?: number;
+  initialSpecialtyId?: string;
+  initialDoctorId?: string;
   compact?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const [specialtyId, setSpecialtyId] = useState<number>(
-    initialSpecialtyId ?? specialties[0]?.id ?? 0
+  const [specialtyId, setSpecialtyId] = useState<string>(
+    initialSpecialtyId ?? specialties[0]?.id ?? ''
   );
 
   const filteredDoctors = useMemo(
@@ -59,10 +59,10 @@ export function AppointmentBookingWidget({
     [doctors, specialtyId]
   );
 
-  const [doctorId, setDoctorId] = useState<number>(() => {
+  const [doctorId, setDoctorId] = useState<string>(() => {
     if (initialDoctorId) return initialDoctorId;
     const firstForSpec = doctors.find((d) => d.specialty_id === (initialSpecialtyId ?? specialties[0]?.id));
-    return firstForSpec?.id ?? doctors[0]?.id ?? 0;
+    return firstForSpec?.id ?? doctors[0]?.id ?? '';
   });
 
   const [appointmentDate, setAppointmentDate] = useState<string>(getDefaultCairoDate);
@@ -83,10 +83,10 @@ export function AppointmentBookingWidget({
     specialtyAr: string;
   } | null>(null);
 
-  const handleSpecialtyChange = (newSpecId: number) => {
+  const handleSpecialtyChange = (newSpecId: string) => {
     setSpecialtyId(newSpecId);
     const firstDoc = doctors.find((d) => d.specialty_id === newSpecId);
-    setDoctorId(firstDoc?.id ?? 0);
+    setDoctorId(firstDoc?.id ?? '');
     setSlots(null);
     setSelectedTime('');
     setErrorMsg(null);
@@ -215,7 +215,7 @@ export function AppointmentBookingWidget({
                   id="booking-specialty"
                   aria-label={t.bookingWidget.selectSpecialty}
                   value={specialtyId}
-                  onChange={(e) => handleSpecialtyChange(Number(e.target.value))}
+                  onChange={(e) => handleSpecialtyChange(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-[#650B96] focus:outline-none"
                 >
                   {specialties.map((s) => (
@@ -235,7 +235,7 @@ export function AppointmentBookingWidget({
                   aria-label={t.bookingWidget.selectDoctor}
                   value={doctorId}
                   onChange={(e) => {
-                    setDoctorId(Number(e.target.value));
+                    setDoctorId(e.target.value);
                     setSlots(null);
                     setSelectedTime('');
                   }}

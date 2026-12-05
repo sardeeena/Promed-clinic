@@ -3,7 +3,7 @@ import { DoctorsView } from '@/components/public/DoctorsView';
 
 export const dynamic = 'force-dynamic';
 
-export default function DoctorsPage() {
-  const data = loadPublicClinicBundle();
+export default async function DoctorsPage() {
+  const data = await loadPublicClinicBundle();
   return <DoctorsView data={data} />;
 }

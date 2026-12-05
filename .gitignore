@@ -5,3 +5,8 @@ coverage/
 *.log
 .env*
 !.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+supabase/.temp/

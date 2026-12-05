@@ -1,37 +1,79 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, hasPermission } from '@/lib/auth/rbac';
+import { normalizeHHMM } from '@/lib/domain/booking';
+import { loadDefaultBranchId } from '@/lib/public-data';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'doctors:read')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'doctors:read')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    const [{ data: docRows, error: docErr }, { data: schedRows }, { data: leaveRows }, { data: completedRows }] =
+      await Promise.all([
+        admin
+          .from('doctors')
+          .select('*, specialties!inner(name_en, name_ar, display_order)')
+          .order('created_at', { ascending: true }),
+        admin
+          .from('doctor_schedules')
+          .select('*')
+          .order('doctor_id', { ascending: true })
+          .order('day_of_week', { ascending: true })
+          .order('start_time', { ascending: true }),
+        admin.from('doctor_leaves').select('*').order('start_date', { ascending: false }),
+        admin.from('appointments').select('doctor_id').eq('status', 'completed'),
+      ]);
+
+    if (docErr) {
+      return jsonNoStore({ error: docErr.message }, { status: 500 });
+    }
+
+    const completedMap = new Map<string, number>();
+    for (const row of completedRows ?? []) {
+      completedMap.set(row.doctor_id, (completedMap.get(row.doctor_id) ?? 0) + 1);
+    }
+
+    const doctors = (docRows ?? [])
+      .map((d) => {
+        const s = d.specialties as unknown as { name_en: string; name_ar: string; display_order: number };
+        return {
+          ...d,
+          specialty_en: s.name_en,
+          specialty_ar: s.name_ar,
+          completed_consultations: completedMap.get(d.id) ?? 0,
+          _order: s.display_order,
+        };
+      })
+      .sort((a, b) => a._order - b._order)
+      .map(({ _order, ...rest }) => rest);
+
+    const schedules = (schedRows ?? []).map((s) => ({
+      ...s,
+      start_time: normalizeHHMM(String(s.start_time)),
+      end_time: normalizeHHMM(String(s.end_time)),
+      break_start: s.break_start ? normalizeHHMM(String(s.break_start)) : null,
+      break_end: s.break_end ? normalizeHHMM(String(s.break_end)) : null,
+    }));
+
+    return jsonNoStore({ doctors, schedules, leaves: leaveRows ?? [] });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load doctors directory');
   }
-
-  const doctors = db
-    .prepare(
-      `SELECT d.*, s.name_en as specialty_en, s.name_ar as specialty_ar,
-              (SELECT COUNT(*) FROM appointments a WHERE a.doctor_id = d.id AND a.status = 'completed') as completed_consultations
-       FROM doctors d
-       JOIN specialties s ON s.id = d.specialty_id
-       ORDER BY s.display_order ASC, d.id ASC`
-    )
-    .all();
-
-  const schedules = db.prepare('SELECT * FROM doctor_schedules ORDER BY doctor_id, day_of_week, start_time').all();
-  const leaves = db.prepare('SELECT * FROM doctor_leaves ORDER BY start_date DESC').all();
-
-  return NextResponse.json({ doctors, schedules, leaves });
 }
 
 const DoctorActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('upsert_doctor'),
-    id: z.number().int().positive().optional(),
-    specialtyId: z.number().int().positive(),
+    id: z.string().uuid().optional(),
+    specialtyId: z.string().uuid(),
     displayNameEn: z.string().min(2).max(140),
     displayNameAr: z.string().min(2).max(140),
     titleEn: z.string().max(140).optional(),
@@ -50,16 +92,18 @@ const DoctorActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('set_schedule'),
-    doctorId: z.number().int().positive(),
+    doctorId: z.string().uuid(),
     dayOfWeek: z.number().int().min(0).max(6),
     startTime: z.string().regex(/^\d{2}:\d{2}$/),
     endTime: z.string().regex(/^\d{2}:\d{2}$/),
+    breakStart: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+    breakEnd: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
     slotDurationMinutes: z.number().int().min(10).max(120).default(30),
     isActive: z.boolean().default(true),
   }),
   z.object({
     action: z.literal('add_leave'),
-    doctorId: z.number().int().positive(),
+    doctorId: z.string().uuid(),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     reason: z.string().max(240).optional(),
@@ -67,127 +111,119 @@ const DoctorActionSchema = z.discriminatedUnion('action', [
 ]);
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'doctors:manage')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'doctors:manage')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
 
-  const parsed = DoctorActionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid input', issues: parsed.error.issues }, { status: 400 });
-  }
+    const parsed = DoctorActionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid input', issues: parsed.error.issues }, { status: 400 });
+    }
 
-  const payload = parsed.data;
-  if (payload.action === 'upsert_doctor') {
-    const doctorId = withTransaction(db, () => {
-      const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-      if (payload.id) {
-        db.prepare(
-          `UPDATE doctors
-           SET specialty_id = ?, display_name_en = ?, display_name_ar = ?, title_en = ?, title_ar = ?,
-               qualifications_en = ?, qualifications_ar = ?, languages_spoken = ?, license_number = ?,
-               consultation_fee_piastres = ?, slot_duration_minutes = ?, is_verified_profile = ?,
-               is_publicly_listed = ?, is_active = ?, bio_en = ?, bio_ar = ?, updated_at = datetime('now')
-           WHERE id = ?`
-        ).run(
-          payload.specialtyId,
-          payload.displayNameEn.trim(),
-          payload.displayNameAr.trim(),
-          payload.titleEn ?? null,
-          payload.titleAr ?? null,
-          payload.qualificationsEn ?? null,
-          payload.qualificationsAr ?? null,
-          payload.languagesSpoken,
-          payload.licenseNumber ?? null,
-          payload.consultationFeePiastres,
-          payload.slotDurationMinutes,
-          payload.isVerifiedProfile ? 1 : 0,
-          payload.isPubliclyListed ? 1 : 0,
-          payload.isActive ? 1 : 0,
-          payload.bioEn ?? null,
-          payload.bioAr ?? null,
-          payload.id
-        );
-        return payload.id;
+    const payload = parsed.data;
+    const admin = getSupabaseAdminClient();
+
+    if (payload.action === 'upsert_doctor') {
+      const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+      const row = {
+        specialty_id: payload.specialtyId,
+        display_name_en: payload.displayNameEn.trim(),
+        display_name_ar: payload.displayNameAr.trim(),
+        title_en: payload.titleEn ?? null,
+        title_ar: payload.titleAr ?? null,
+        qualifications_en: payload.qualificationsEn ?? null,
+        qualifications_ar: payload.qualificationsAr ?? null,
+        languages_spoken: payload.languagesSpoken,
+        license_number: payload.licenseNumber ?? null,
+        consultation_fee_piastres: payload.consultationFeePiastres,
+        slot_duration_minutes: payload.slotDurationMinutes,
+        is_verified_profile: payload.isVerifiedProfile,
+        is_publicly_listed: payload.isPubliclyListed,
+        is_active: payload.isActive,
+        bio_en: payload.bioEn ?? null,
+        bio_ar: payload.bioAr ?? null,
+      };
+
+      let doctorId = payload.id;
+      if (doctorId) {
+        const { error: updErr } = await admin.from('doctors').update(row).eq('id', doctorId);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+      } else {
+        const { data: created, error: insErr } = await admin
+          .from('doctors')
+          .insert({ ...row, branch_id: branchId })
+          .select('id')
+          .single();
+        if (insErr || !created) return jsonNoStore({ error: insErr?.message || 'Unable to create doctor' }, { status: 400 });
+        doctorId = created.id;
       }
 
-      const slug = `${payload.displayNameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}`;
-      const res = db
-        .prepare(
-          `INSERT INTO doctors (branch_id, specialty_id, slug, display_name_en, display_name_ar, title_en, title_ar, qualifications_en, qualifications_ar, languages_spoken, license_number, consultation_fee_piastres, slot_duration_minutes, is_verified_profile, is_publicly_listed, is_active, bio_en, bio_ar)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          branch.id,
-          payload.specialtyId,
-          slug,
-          payload.displayNameEn.trim(),
-          payload.displayNameAr.trim(),
-          payload.titleEn ?? null,
-          payload.titleAr ?? null,
-          payload.qualificationsEn ?? null,
-          payload.qualificationsAr ?? null,
-          payload.languagesSpoken,
-          payload.licenseNumber ?? null,
-          payload.consultationFeePiastres,
-          payload.slotDurationMinutes,
-          payload.isVerifiedProfile ? 1 : 0,
-          payload.isPubliclyListed ? 1 : 0,
-          payload.isActive ? 1 : 0,
-          payload.bioEn ?? null,
-          payload.bioAr ?? null
-        );
-      return Number(res.lastInsertRowid);
-    });
+      await admin.from('doctor_specialties').upsert(
+        {
+          doctor_id: doctorId,
+          specialty_id: payload.specialtyId,
+          is_primary: true,
+        },
+        { onConflict: 'doctor_id,specialty_id' }
+      );
 
-    recordAuditLog(db, {
-      user,
-      action: 'DOCTOR_SAVED',
-      entityType: 'doctor',
-      entityId: doctorId,
-      summary: `Saved doctor profile #${doctorId} (${payload.displayNameEn})`,
-    });
-    return NextResponse.json({ doctorId }, { status: 201 });
-  }
+      await recordAuditLog({
+        user: auth.user,
+        action: 'DOCTOR_SAVED',
+        entityType: 'doctor',
+        entityId: doctorId,
+        summary: `Saved doctor profile ${doctorId} (${payload.displayNameEn})`,
+      });
+      return jsonNoStore({ doctorId }, { status: 201 });
+    }
 
-  if (payload.action === 'set_schedule') {
-    db.prepare(
-      `INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time, slot_duration_minutes, is_active)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(doctor_id, day_of_week, start_time) DO UPDATE SET
-         end_time = excluded.end_time,
-         slot_duration_minutes = excluded.slot_duration_minutes,
-         is_active = excluded.is_active`
-    ).run(
-      payload.doctorId,
-      payload.dayOfWeek,
-      payload.startTime,
-      payload.endTime,
-      payload.slotDurationMinutes,
-      payload.isActive ? 1 : 0
-    );
-    recordAuditLog(db, {
-      user,
-      action: 'DOCTOR_SCHEDULE_UPDATED',
+    if (payload.action === 'set_schedule') {
+      const { error: schedErr } = await admin.from('doctor_schedules').upsert(
+        {
+          doctor_id: payload.doctorId,
+          day_of_week: payload.dayOfWeek,
+          start_time: payload.startTime,
+          end_time: payload.endTime,
+          break_start: payload.breakStart ?? null,
+          break_end: payload.breakEnd ?? null,
+          slot_duration_minutes: payload.slotDurationMinutes,
+          is_active: payload.isActive,
+        },
+        { onConflict: 'doctor_id,day_of_week,start_time' }
+      );
+      if (schedErr) return jsonNoStore({ error: schedErr.message }, { status: 400 });
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'DOCTOR_SCHEDULE_UPDATED',
+        entityType: 'doctor',
+        entityId: payload.doctorId,
+        summary: `Updated shift day=${payload.dayOfWeek} ${payload.startTime}-${payload.endTime}`,
+      });
+      return jsonNoStore({ ok: true });
+    }
+
+    const { error: leaveErr } = await admin.from('doctor_leaves').insert({
+      doctor_id: payload.doctorId,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      reason: payload.reason ?? null,
+      created_by: auth.user.id,
+    });
+    if (leaveErr) return jsonNoStore({ error: leaveErr.message }, { status: 400 });
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'DOCTOR_LEAVE_ADDED',
       entityType: 'doctor',
       entityId: payload.doctorId,
-      summary: `Updated shift day=${payload.dayOfWeek} ${payload.startTime}-${payload.endTime}`,
+      summary: `Added leave ${payload.startDate} to ${payload.endDate}`,
     });
-    return NextResponse.json({ ok: true });
+    return jsonNoStore({ ok: true }, { status: 201 });
+  } catch (err) {
+    return handleApiError(err, 'Unable to update doctor schedule');
   }
-
-  db.prepare(
-    `INSERT INTO doctor_leaves (doctor_id, start_date, end_date, reason, created_by)
-     VALUES (?, ?, ?, ?, ?)`
-  ).run(payload.doctorId, payload.startDate, payload.endDate, payload.reason ?? null, user!.id);
-
-  recordAuditLog(db, {
-    user,
-    action: 'DOCTOR_LEAVE_ADDED',
-    entityType: 'doctor',
-    entityId: payload.doctorId,
-    summary: `Added leave ${payload.startDate} to ${payload.endDate}`,
-  });
-  return NextResponse.json({ ok: true }, { status: 201 });
 }

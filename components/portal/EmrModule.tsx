@@ -5,9 +5,9 @@ import { FileHeart, FlaskConical, Pill, Plus, Printer } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
 
 interface EncounterRow {
-  id: number;
-  patient_id: number;
-  doctor_id: number;
+  id: string;
+  patient_id: string;
+  doctor_id: string;
   patient_name: string;
   patient_number: string;
   doctor_en: string;
@@ -18,12 +18,12 @@ interface EncounterRow {
   examination_findings: string;
   treatment_plan: string;
   status: string;
-  diagnoses: Array<{ id: number; icd_code: string | null; description: string; diagnosis_type: string }>;
-  addenda: Array<{ id: number; author_name: string; reason: string; addendum_text: string; created_at: string }>;
+  diagnoses: Array<{ id: string; icd_code: string | null; description: string; diagnosis_type: string }>;
+  addenda: Array<{ id: string; author_name: string; reason: string; addendum_text: string; created_at: string }>;
 }
 
 interface PrescriptionRow {
-  id: number;
+  id: string;
   prescription_number: string;
   patient_name: string;
   doctor_en: string;
@@ -31,11 +31,11 @@ interface PrescriptionRow {
   license_number: string | null;
   issued_at: string;
   notes: string | null;
-  items: Array<{ id: number; medication_name: string; dosage: string; frequency: string; duration: string; instructions: string | null }>;
+  items: Array<{ id: string; medication_name: string; dosage: string; frequency: string; duration: string; instructions: string | null }>;
 }
 
 interface LabOrderRow {
-  id: number;
+  id: string;
   order_number: string;
   patient_name: string;
   doctor_en: string;
@@ -45,7 +45,7 @@ interface LabOrderRow {
   ordered_at: string;
   result_summary: string | null;
   reference_range: string | null;
-  abnormal_flag: number | null;
+  abnormal_flag: boolean | null;
 }
 
 export function EmrModule() {
@@ -56,8 +56,8 @@ export function EmrModule() {
   const [encounters, setEncounters] = useState<EncounterRow[]>([]);
   const [prescriptions, setPrescriptions] = useState<PrescriptionRow[]>([]);
   const [labOrders, setLabOrders] = useState<LabOrderRow[]>([]);
-  const [patients, setPatients] = useState<Array<{ id: number; patient_number: string; full_name: string }>>([]);
-  const [doctors, setDoctors] = useState<Array<{ id: number; display_name_en: string; display_name_ar: string }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; patient_number: string; full_name: string }>>([]);
+  const [doctors, setDoctors] = useState<Array<{ id: string; display_name_en: string; display_name_ar: string }>>([]);
 
   const [filterPatientId, setFilterPatientId] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
@@ -159,8 +159,8 @@ export function EmrModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_encounter',
-        patientId: Number(encForm.patientId),
-        doctorId: Number(encForm.doctorId),
+        patientId: encForm.patientId,
+        doctorId: encForm.doctorId,
         chiefComplaint: encForm.chiefComplaint,
         clinicalNotes: encForm.clinicalNotes,
         examinationFindings: encForm.examinationFindings,
@@ -174,7 +174,7 @@ export function EmrModule() {
     const d = await res.json();
     if (!res.ok) setErr(d.error || 'Failed to save encounter');
     else {
-      setMsg(`Saved encounter #${d.encounterId}`);
+      setMsg(`Saved encounter #${String(d.encounterId).slice(0, 8)}`);
       setEncForm((prev) => ({
         ...prev,
         chiefComplaint: '',
@@ -196,7 +196,7 @@ export function EmrModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'add_addendum',
-        encounterId: Number(addendumForm.encounterId),
+        encounterId: addendumForm.encounterId,
         reason: addendumForm.reason,
         addendumText: addendumForm.addendumText,
       }),
@@ -217,9 +217,9 @@ export function EmrModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_prescription',
-        encounterId: Number(rxForm.encounterId),
-        patientId: Number(rxForm.patientId),
-        doctorId: Number(rxForm.doctorId),
+        encounterId: rxForm.encounterId,
+        patientId: rxForm.patientId,
+        doctorId: rxForm.doctorId,
         notes: rxForm.notes,
         items: [
           {
@@ -248,8 +248,8 @@ export function EmrModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_lab_order',
-        patientId: Number(labOrderForm.patientId),
-        doctorId: Number(labOrderForm.doctorId),
+        patientId: labOrderForm.patientId,
+        doctorId: labOrderForm.doctorId,
         testName: labOrderForm.testName,
         priority: labOrderForm.priority,
         clinicalIndication: labOrderForm.clinicalIndication,
@@ -272,7 +272,7 @@ export function EmrModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'record_lab_result',
-        labOrderId: Number(labResultForm.labOrderId),
+        labOrderId: labResultForm.labOrderId,
         resultSummary: labResultForm.resultSummary,
         referenceRange: labResultForm.referenceRange,
         abnormalFlag: labResultForm.abnormalFlag,
@@ -440,7 +440,7 @@ export function EmrModule() {
                   <option value="">{locale === 'ar' ? 'اختر الزيارة...' : 'Select Encounter...'}</option>
                   {encounters.map((enc) => (
                     <option key={enc.id} value={enc.id}>
-                      #{enc.id} · {enc.patient_name} ({enc.chief_complaint})
+                      #{enc.id.slice(0, 8)} · {enc.patient_name} ({enc.chief_complaint})
                     </option>
                   ))}
                 </select>
@@ -477,7 +477,7 @@ export function EmrModule() {
                 <div key={enc.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-bold text-[#441A8D]">
-                      #{enc.id} · {enc.patient_name} ({enc.patient_number})
+                      #{enc.id.slice(0, 8)} · {enc.patient_name} ({enc.patient_number})
                     </p>
                     <span className="px-2 py-0.5 rounded bg-slate-100 font-bold uppercase text-[11px]">{enc.status}</span>
                   </div>
@@ -525,7 +525,7 @@ export function EmrModule() {
                 required
                 value={rxForm.encounterId}
                 onChange={(e) => {
-                  const enc = encounters.find((x) => x.id === Number(e.target.value));
+                  const enc = encounters.find((x) => x.id === e.target.value);
                   setRxForm({
                     ...rxForm,
                     encounterId: e.target.value,
@@ -537,7 +537,7 @@ export function EmrModule() {
                 <option value="">{locale === 'ar' ? 'اختر الزيارة الطبية...' : 'Select Clinical Encounter...'}</option>
                 {encounters.map((enc) => (
                   <option key={enc.id} value={enc.id}>
-                    #{enc.id} · {enc.patient_name} — {enc.chief_complaint}
+                    #{enc.id.slice(0, 8)} · {enc.patient_name} — {enc.chief_complaint}
                   </option>
                 ))}
               </select>

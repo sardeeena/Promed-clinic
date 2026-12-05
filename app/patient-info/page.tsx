@@ -3,7 +3,7 @@ import { LegalOrPatientInfoView } from '@/components/public/SecondaryPages';
 
 export const dynamic = 'force-dynamic';
 
-export default function PatientInfoPage() {
-  const data = loadPublicClinicBundle();
+export default async function PatientInfoPage() {
+  const data = await loadPublicClinicBundle();
   return <LegalOrPatientInfoView data={data} kind="patient-info" />;
 }

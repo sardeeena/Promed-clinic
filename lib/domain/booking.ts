@@ -1,10 +1,18 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 export interface TimeSlot {
   startTime: string;
   endTime: string;
   available: boolean;
-  reason?: 'booked' | 'leave' | 'past';
+  reason?: 'booked' | 'leave' | 'past' | 'holiday';
+}
+
+export interface ScheduleWindow {
+  start_time: string;
+  end_time: string;
+  slot_duration_minutes: number;
+  break_start?: string | null;
+  break_end?: string | null;
 }
 
 export function getCairoTodayIso(now = new Date()): string {
@@ -34,7 +42,9 @@ export function getDayOfWeekFromIsoDate(isoDate: string): number {
 }
 
 export function parseTimeToMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
+  const parts = hhmm.split(':');
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
   return h * 60 + m;
 }
 
@@ -42,6 +52,10 @@ export function formatMinutesToHHMM(totalMinutes: number): string {
   const h = Math.floor(totalMinutes / 60);
   const m = totalMinutes % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function normalizeHHMM(timeStr: string): string {
+  return timeStr.slice(0, 5);
 }
 
 export function normalizePhoneNumber(raw: string): string {
@@ -54,76 +68,63 @@ export function normalizePhoneNumber(raw: string): string {
 export function generateTimeSlotsFromWindow(
   startTime: string,
   endTime: string,
-  durationMinutes: number
+  durationMinutes: number,
+  breakStart?: string | null,
+  breakEnd?: string | null
 ): Array<{ startTime: string; endTime: string }> {
   const startMin = parseTimeToMinutes(startTime);
   const endMin = parseTimeToMinutes(endTime);
+  const bStartMin = breakStart ? parseTimeToMinutes(breakStart) : null;
+  const bEndMin = breakEnd ? parseTimeToMinutes(breakEnd) : null;
+
   if (durationMinutes <= 0 || endMin <= startMin) return [];
 
   const slots: Array<{ startTime: string; endTime: string }> = [];
   for (let cur = startMin; cur + durationMinutes <= endMin; cur += durationMinutes) {
+    const slotEnd = cur + durationMinutes;
+    if (
+      bStartMin !== null &&
+      bEndMin !== null &&
+      cur < bEndMin &&
+      slotEnd > bStartMin
+    ) {
+      continue;
+    }
     slots.push({
       startTime: formatMinutesToHHMM(cur),
-      endTime: formatMinutesToHHMM(cur + durationMinutes),
+      endTime: formatMinutesToHHMM(slotEnd),
     });
   }
   return slots;
 }
 
-export function getDoctorAvailableSlots(
-  db: DatabaseSync,
-  doctorId: number,
-  isoDate: string,
-  now = new Date()
-): TimeSlot[] {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return [];
+export function computeSlotsFromScheduleWindows(params: {
+  schedules: ScheduleWindow[];
+  bookedStartTimes: string[];
+  isoDate: string;
+  isHolidayClosed?: boolean;
+  isDoctorOnLeave?: boolean;
+  now?: Date;
+}): TimeSlot[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(params.isoDate)) return [];
+  if (params.isHolidayClosed || params.isDoctorOnLeave) return [];
 
+  const now = params.now ?? new Date();
   const todayIso = getCairoTodayIso(now);
-  if (isoDate < todayIso) return [];
+  if (params.isoDate < todayIso) return [];
+  if (params.schedules.length === 0) return [];
 
-  const onLeave = db
-    .prepare(
-      `SELECT id FROM doctor_leaves
-       WHERE doctor_id = ? AND start_date <= ? AND end_date >= ?
-       LIMIT 1`
-    )
-    .get(doctorId, isoDate, isoDate);
-
-  if (onLeave) return [];
-
-  const dow = getDayOfWeekFromIsoDate(isoDate);
-  const schedules = db
-    .prepare(
-      `SELECT start_time, end_time, slot_duration_minutes
-       FROM doctor_schedules
-       WHERE doctor_id = ? AND day_of_week = ? AND is_active = 1
-       ORDER BY start_time ASC`
-    )
-    .all(doctorId, dow) as Array<{
-    start_time: string;
-    end_time: string;
-    slot_duration_minutes: number;
-  }>;
-
-  if (schedules.length === 0) return [];
-
-  const bookedRows = db
-    .prepare(
-      `SELECT start_time FROM appointments
-       WHERE doctor_id = ? AND appointment_date = ?
-         AND status NOT IN ('cancelled', 'no_show', 'rescheduled')`
-    )
-    .all(doctorId, isoDate) as Array<{ start_time: string }>;
-
-  const bookedSet = new Set(bookedRows.map((r) => r.start_time));
-  const currentHHMM = isoDate === todayIso ? getCairoCurrentTimeHHMM(now) : null;
+  const bookedSet = new Set(params.bookedStartTimes.map(normalizeHHMM));
+  const currentHHMM = params.isoDate === todayIso ? getCairoCurrentTimeHHMM(now) : null;
 
   const result: TimeSlot[] = [];
-  for (const sched of schedules) {
+  for (const sched of params.schedules) {
     const generated = generateTimeSlotsFromWindow(
       sched.start_time,
       sched.end_time,
-      sched.slot_duration_minutes
+      sched.slot_duration_minutes,
+      sched.break_start,
+      sched.break_end
     );
     for (const s of generated) {
       if (bookedSet.has(s.startTime)) {
@@ -138,6 +139,66 @@ export function getDoctorAvailableSlots(
   return result;
 }
 
+export async function getDoctorAvailableSlots(
+  supabase: SupabaseClient,
+  doctorId: string,
+  isoDate: string,
+  now = new Date()
+): Promise<TimeSlot[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return [];
+
+  const todayIso = getCairoTodayIso(now);
+  if (isoDate < todayIso) return [];
+
+  const { data: doctor } = await supabase
+    .from('doctors')
+    .select('id, branch_id, is_active')
+    .eq('id', doctorId)
+    .maybeSingle();
+
+  if (!doctor || !doctor.is_active) return [];
+
+  const [{ data: holidays }, { data: leaves }, { data: schedules }, { data: booked }] =
+    await Promise.all([
+      supabase
+        .from('holidays')
+        .select('id')
+        .eq('branch_id', doctor.branch_id)
+        .eq('holiday_date', isoDate)
+        .eq('is_closed', true)
+        .limit(1),
+      supabase
+        .from('doctor_leaves')
+        .select('id')
+        .eq('doctor_id', doctorId)
+        .lte('start_date', isoDate)
+        .gte('end_date', isoDate)
+        .limit(1),
+      supabase
+        .from('doctor_schedules')
+        .select('start_time, end_time, slot_duration_minutes, break_start, break_end')
+        .eq('doctor_id', doctorId)
+        .eq('day_of_week', getDayOfWeekFromIsoDate(isoDate))
+        .eq('is_active', true)
+        .order('start_time', { ascending: true }),
+      supabase
+        .from('appointments')
+        .select('start_time')
+        .eq('doctor_id', doctorId)
+        .eq('appointment_date', isoDate)
+        .not('status', 'in', '("cancelled","no_show","rescheduled")'),
+    ]);
+
+  return computeSlotsFromScheduleWindows({
+    schedules: (schedules ?? []) as ScheduleWindow[],
+    bookedStartTimes: (booked ?? []).map((b) => String(b.start_time)),
+    isoDate,
+    isHolidayClosed: Boolean(holidays && holidays.length > 0),
+    isDoctorOnLeave: Boolean(leaves && leaves.length > 0),
+    now,
+  });
+}
+
 export function canPatientCancelOnline(
   appointmentDate: string,
   startTime: string,
@@ -145,8 +206,8 @@ export function canPatientCancelOnline(
   now = new Date()
 ): { allowed: boolean; reason?: string } {
   const [y, m, d] = appointmentDate.split('-').map(Number);
-  const [hh, mm] = startTime.split(':').map(Number);
-  // Egypt is UTC+2 (no DST / standard offset handled via Cairo comparison)
+  const [hh, mm] = normalizeHHMM(startTime).split(':').map(Number);
+
   const cairoNowStr = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Africa/Cairo',
     year: 'numeric',
@@ -173,7 +234,7 @@ export function canPatientCancelOnline(
 }
 
 export interface DuplicatePatientMatch {
-  id: number;
+  id: string;
   patient_number: string;
   full_name: string;
   phone: string;
@@ -181,28 +242,22 @@ export interface DuplicatePatientMatch {
   match_reason: 'phone' | 'email' | 'national_id';
 }
 
-export function findPotentialDuplicatePatients(
-  db: DatabaseSync,
+export async function findPotentialDuplicatePatients(
+  supabase: SupabaseClient,
   input: { phone: string; email?: string | null; nationalIdOrPassport?: string | null }
-): DuplicatePatientMatch[] {
+): Promise<DuplicatePatientMatch[]> {
   const normPhone = normalizePhoneNumber(input.phone);
   const matches: DuplicatePatientMatch[] = [];
-  const seenIds = new Set<number>();
+  const seenIds = new Set<string>();
 
   if (normPhone.length >= 6) {
-    const byPhone = db
-      .prepare(
-        `SELECT id, patient_number, full_name, phone, email
-         FROM patients WHERE phone_normalized = ?`
-      )
-      .all(normPhone) as Array<{
-      id: number;
-      patient_number: string;
-      full_name: string;
-      phone: string;
-      email: string | null;
-    }>;
-    for (const row of byPhone) {
+    const { data: byPhone } = await supabase
+      .from('patients')
+      .select('id, patient_number, full_name, phone, email')
+      .eq('phone_normalized', normPhone)
+      .is('archived_at', null);
+
+    for (const row of byPhone ?? []) {
       if (!seenIds.has(row.id)) {
         seenIds.add(row.id);
         matches.push({ ...row, match_reason: 'phone' });
@@ -211,19 +266,13 @@ export function findPotentialDuplicatePatients(
   }
 
   if (input.email && input.email.trim().length > 3) {
-    const byEmail = db
-      .prepare(
-        `SELECT id, patient_number, full_name, phone, email
-         FROM patients WHERE LOWER(email) = LOWER(?)`
-      )
-      .all(input.email.trim()) as Array<{
-      id: number;
-      patient_number: string;
-      full_name: string;
-      phone: string;
-      email: string | null;
-    }>;
-    for (const row of byEmail) {
+    const { data: byEmail } = await supabase
+      .from('patients')
+      .select('id, patient_number, full_name, phone, email')
+      .ilike('email', input.email.trim())
+      .is('archived_at', null);
+
+    for (const row of byEmail ?? []) {
       if (!seenIds.has(row.id)) {
         seenIds.add(row.id);
         matches.push({ ...row, match_reason: 'email' });
@@ -232,19 +281,13 @@ export function findPotentialDuplicatePatients(
   }
 
   if (input.nationalIdOrPassport && input.nationalIdOrPassport.trim().length >= 5) {
-    const byDoc = db
-      .prepare(
-        `SELECT id, patient_number, full_name, phone, email
-         FROM patients WHERE LOWER(national_id_or_passport) = LOWER(?)`
-      )
-      .all(input.nationalIdOrPassport.trim()) as Array<{
-      id: number;
-      patient_number: string;
-      full_name: string;
-      phone: string;
-      email: string | null;
-    }>;
-    for (const row of byDoc) {
+    const { data: byDoc } = await supabase
+      .from('patients')
+      .select('id, patient_number, full_name, phone, email')
+      .ilike('national_id_or_passport', input.nationalIdOrPassport.trim())
+      .is('archived_at', null);
+
+    for (const row of byDoc ?? []) {
       if (!seenIds.has(row.id)) {
         seenIds.add(row.id);
         matches.push({ ...row, match_reason: 'national_id' });

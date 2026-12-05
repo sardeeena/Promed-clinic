@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import { getSupabaseAdminClient } from './supabase/admin';
 import type { AuthenticatedUser } from './auth/rbac';
 
 export interface AuditEntryInput {
@@ -7,25 +7,27 @@ export interface AuditEntryInput {
   userRole?: string | null;
   action: string;
   entityType: string;
-  entityId?: string | number | null;
+  entityId?: string | null;
   summary: string;
   metadata?: Record<string, unknown>;
   ipAddress?: string | null;
 }
 
-export function recordAuditLog(db: DatabaseSync, entry: AuditEntryInput): void {
-  db.prepare(
-    `INSERT INTO audit_logs (user_id, user_email, user_role, action, entity_type, entity_id, summary, metadata_json, ip_address)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    entry.user?.id ?? null,
-    entry.user?.email ?? entry.userEmail ?? null,
-    entry.user?.role_code ?? entry.userRole ?? null,
-    entry.action,
-    entry.entityType,
-    entry.entityId !== undefined && entry.entityId !== null ? String(entry.entityId) : null,
-    entry.summary,
-    JSON.stringify(entry.metadata ?? {}),
-    entry.ipAddress ?? null
-  );
+export async function recordAuditLog(entry: AuditEntryInput): Promise<void> {
+  const admin = getSupabaseAdminClient();
+  const { error } = await admin.from('audit_logs').insert({
+    actor_profile_id: entry.user?.id ?? null,
+    actor_email: entry.user?.email ?? entry.userEmail ?? null,
+    actor_role: entry.user?.role_code ?? entry.userRole ?? null,
+    action: entry.action,
+    entity_type: entry.entityType,
+    entity_id: entry.entityId ?? null,
+    summary: entry.summary,
+    metadata_json: entry.metadata ?? {},
+    ip_address: entry.ipAddress ?? null,
+  });
+
+  if (error) {
+    console.error('Audit log insert failed:', error.message);
+  }
 }

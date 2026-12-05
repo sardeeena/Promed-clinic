@@ -1,103 +1,143 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
   authenticateRequest,
   canDoctorAccessPatient,
   hasPermission,
 } from '@/lib/auth/rbac';
-import { normalizePhoneNumber } from '@/lib/domain/booking';
+import { normalizeHHMM, normalizePhoneNumber } from '@/lib/domain/booking';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'patients:read')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'patients:read')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const { id: patientId } = await context.params;
+    if (!z.string().uuid().safeParse(patientId).success) {
+      return jsonNoStore({ error: 'Invalid patient ID' }, { status: 400 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    if (auth.user.role_code === 'doctor' && !(await canDoctorAccessPatient(admin, auth.user, patientId))) {
+      return jsonNoStore({ error: 'Access denied to unassigned patient record' }, { status: 403 });
+    }
+
+    const { data: patient } = await admin
+      .from('patients')
+      .select('*')
+      .eq('id', patientId)
+      .is('archived_at', null)
+      .maybeSingle();
+
+    if (!patient) return jsonNoStore({ error: 'Patient not found' }, { status: 404 });
+
+    const canSeeEmr = hasPermission(auth.user, 'emr:read');
+    const canSeeBilling = hasPermission(auth.user, 'billing:read');
+    const canSeeInsurance = hasPermission(auth.user, 'insurance:read');
+    const canSeeAttachments = hasPermission(auth.user, 'attachments:read');
+
+    const [
+      { data: apptRows },
+      medHistRes,
+      encRes,
+      invRes,
+      polRes,
+      attRes,
+    ] = await Promise.all([
+      admin
+        .from('appointments')
+        .select('*, doctors!inner(display_name_en, display_name_ar), specialties!inner(name_en, name_ar)')
+        .eq('patient_id', patientId)
+        .order('appointment_date', { ascending: false })
+        .order('start_time', { ascending: false }),
+      canSeeEmr
+        ? admin.from('patient_medical_histories').select('*').eq('patient_id', patientId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      canSeeEmr
+        ? admin
+            .from('clinical_encounters')
+            .select('*, doctors!inner(display_name_en, display_name_ar)')
+            .eq('patient_id', patientId)
+            .order('encounter_date', { ascending: false })
+        : Promise.resolve({ data: [] }),
+      canSeeBilling
+        ? admin.from('invoices').select('*').eq('patient_id', patientId).order('issued_at', { ascending: false })
+        : Promise.resolve({ data: [] }),
+      canSeeInsurance
+        ? admin
+            .from('patient_insurance_policies')
+            .select('*, insurance_providers!inner(name, approval_status)')
+            .eq('patient_id', patientId)
+        : Promise.resolve({ data: [] }),
+      canSeeAttachments
+        ? admin
+            .from('medical_attachments')
+            .select('id, category, original_filename, mime_type, size_bytes, created_at')
+            .eq('patient_id', patientId)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: false })
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const appointments = (apptRows ?? []).map((a) => {
+      const d = a.doctors as unknown as { display_name_en: string; display_name_ar: string };
+      const s = a.specialties as unknown as { name_en: string; name_ar: string };
+      return {
+        ...a,
+        start_time: normalizeHHMM(String(a.start_time)),
+        end_time: normalizeHHMM(String(a.end_time)),
+        doctor_en: d.display_name_en,
+        doctor_ar: d.display_name_ar,
+        specialty_en: s.name_en,
+        specialty_ar: s.name_ar,
+      };
+    });
+
+    const encounters = (encRes.data ?? []).map((e: Record<string, unknown>) => {
+      const d = e.doctors as { display_name_en: string; display_name_ar: string };
+      return {
+        ...e,
+        doctor_en: d.display_name_en,
+        doctor_ar: d.display_name_ar,
+      };
+    });
+
+    const policies = (polRes.data ?? []).map((pol: Record<string, unknown>) => {
+      const ip = pol.insurance_providers as { name: string; approval_status: string };
+      return {
+        ...pol,
+        provider_name: ip.name,
+        provider_approval_status: ip.approval_status,
+      };
+    });
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'PATIENT_RECORD_ACCESS',
+      entityType: 'patient',
+      entityId: patientId,
+      summary: `Viewed patient record ${patient.patient_number} (${canSeeEmr ? 'with clinical summary' : 'demographics/operational'})`,
+    });
+
+    return jsonNoStore({
+      patient,
+      appointments,
+      medicalHistory: medHistRes.data ?? null,
+      encounters,
+      invoices: invRes.data ?? [],
+      policies,
+      attachments: attRes.data ?? [],
+      canSeeEmr,
+    });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load patient record');
   }
-
-  const { id } = await context.params;
-  const patientId = Number(id);
-  if (!Number.isInteger(patientId) || patientId <= 0) {
-    return NextResponse.json({ error: 'Invalid patient ID' }, { status: 400 });
-  }
-
-  if (user!.role_code === 'doctor' && !canDoctorAccessPatient(db, user!, patientId)) {
-    return NextResponse.json({ error: 'Access denied to unassigned patient record' }, { status: 403 });
-  }
-
-  const patient = db.prepare('SELECT * FROM patients WHERE id = ?').get(patientId);
-  if (!patient) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
-
-  const appointments = db
-    .prepare(
-      `SELECT a.*, d.display_name_en as doctor_en, d.display_name_ar as doctor_ar,
-              s.name_en as specialty_en, s.name_ar as specialty_ar
-       FROM appointments a
-       JOIN doctors d ON d.id = a.doctor_id
-       JOIN specialties s ON s.id = a.specialty_id
-       WHERE a.patient_id = ?
-       ORDER BY a.appointment_date DESC, a.start_time DESC`
-    )
-    .all(patientId);
-
-  const canSeeEmr = hasPermission(user, 'emr:read');
-  const medicalHistory = canSeeEmr
-    ? db.prepare('SELECT * FROM patient_medical_history WHERE patient_id = ?').get(patientId)
-    : null;
-  const encounters = canSeeEmr
-    ? db
-        .prepare(
-          `SELECT e.*, d.display_name_en as doctor_en, d.display_name_ar as doctor_ar
-           FROM encounters e
-           JOIN doctors d ON d.id = e.doctor_id
-           WHERE e.patient_id = ? ORDER BY e.encounter_date DESC`
-        )
-        .all(patientId)
-    : [];
-
-  const invoices = hasPermission(user, 'billing:read')
-    ? db.prepare('SELECT * FROM invoices WHERE patient_id = ? ORDER BY issued_at DESC').all(patientId)
-    : [];
-
-  const policies = hasPermission(user, 'insurance:read')
-    ? db
-        .prepare(
-          `SELECT pp.*, ip.name as provider_name, ip.approval_status as provider_approval_status
-           FROM patient_policies pp
-           JOIN insurance_providers ip ON ip.id = pp.provider_id
-           WHERE pp.patient_id = ?`
-        )
-        .all(patientId)
-    : [];
-
-  const attachments = hasPermission(user, 'attachments:read')
-    ? db
-        .prepare(
-          `SELECT id, category, original_filename, mime_type, size_bytes, created_at
-           FROM medical_attachments WHERE patient_id = ? ORDER BY created_at DESC`
-        )
-        .all(patientId)
-    : [];
-
-  recordAuditLog(db, {
-    user,
-    action: 'PATIENT_RECORD_ACCESS',
-    entityType: 'patient',
-    entityId: patientId,
-    summary: `Viewed patient record #${patientId} (${canSeeEmr ? 'with clinical summary' : 'demographics/operational'})`,
-  });
-
-  return NextResponse.json({
-    patient,
-    appointments,
-    medicalHistory,
-    encounters,
-    invoices,
-    policies,
-    attachments,
-    canSeeEmr,
-  });
 }
 
 const UpdatePatientSchema = z.object({
@@ -127,99 +167,89 @@ const UpdatePatientSchema = z.object({
 });
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'patients:write') && !hasPermission(user, 'emr:write')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'patients:write') && !hasPermission(auth.user, 'emr:write')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const { id: patientId } = await context.params;
+    if (!z.string().uuid().safeParse(patientId).success) {
+      return jsonNoStore({ error: 'Invalid patient ID' }, { status: 400 });
+    }
+
+    const parsed = UpdatePatientSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid input', issues: parsed.error.issues }, { status: 400 });
+    }
+
+    const d = parsed.data;
+    if (d.medicalHistory && !hasPermission(auth.user, 'emr:write')) {
+      return jsonNoStore({ error: 'Clinical permissions required to edit medical history.' }, { status: 403 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    if (auth.user.role_code === 'doctor' && !(await canDoctorAccessPatient(admin, auth.user, patientId))) {
+      return jsonNoStore({ error: 'Access denied to unassigned patient record' }, { status: 403 });
+    }
+
+    if (hasPermission(auth.user, 'patients:write')) {
+      const { data: existing } = await admin.from('patients').select('id, phone').eq('id', patientId).maybeSingle();
+      if (!existing) return jsonNoStore({ error: 'Not found' }, { status: 404 });
+
+      const updates: Record<string, unknown> = {};
+      if (d.fullName !== undefined) updates.full_name = d.fullName.trim();
+      if (d.fullNameAr !== undefined) updates.full_name_ar = d.fullNameAr.trim() || null;
+      if (d.dateOfBirth !== undefined) updates.date_of_birth = d.dateOfBirth || null;
+      if (d.gender !== undefined) updates.gender = d.gender;
+      if (d.phone !== undefined) {
+        updates.phone = d.phone.trim();
+        updates.phone_normalized = normalizePhoneNumber(d.phone);
+      }
+      if (d.email !== undefined) updates.email = d.email.trim() || null;
+      if (d.address !== undefined) updates.address = d.address.trim() || null;
+      if (d.nationality !== undefined) updates.nationality = d.nationality.trim();
+      if (d.preferredLanguage !== undefined) updates.preferred_language = d.preferredLanguage;
+      if (d.emergencyContactName !== undefined) updates.emergency_contact_name = d.emergencyContactName.trim() || null;
+      if (d.emergencyContactPhone !== undefined) updates.emergency_contact_phone = d.emergencyContactPhone.trim() || null;
+      if (d.isInternational !== undefined) updates.is_international = d.isInternational;
+      if (d.notes !== undefined) updates.notes = d.notes.trim() || null;
+
+      if (Object.keys(updates).length > 0) {
+        const { error: updErr } = await admin.from('patients').update(updates).eq('id', patientId);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 500 });
+      }
+    }
+
+    if (d.medicalHistory && hasPermission(auth.user, 'emr:write')) {
+      const mh = d.medicalHistory;
+      const { error: mhErr } = await admin.from('patient_medical_histories').upsert(
+        {
+          patient_id: patientId,
+          blood_type: mh.bloodType ?? null,
+          allergies: mh.allergies ?? '',
+          chronic_conditions: mh.chronicConditions ?? '',
+          current_medications: mh.currentMedications ?? '',
+          past_surgeries: mh.pastSurgeries ?? '',
+          family_history: mh.familyHistory ?? '',
+          updated_by: auth.user.id,
+        },
+        { onConflict: 'patient_id' }
+      );
+      if (mhErr) return jsonNoStore({ error: mhErr.message }, { status: 500 });
+    }
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'PATIENT_UPDATED',
+      entityType: 'patient',
+      entityId: patientId,
+      summary: `Updated patient ${patientId} profile${d.medicalHistory ? ' & clinical history' : ''}`,
+    });
+
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return handleApiError(err, 'Unable to update patient record');
   }
-
-  const { id } = await context.params;
-  const patientId = Number(id);
-  const parsed = UpdatePatientSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
-
-  const d = parsed.data;
-  if (d.medicalHistory && !hasPermission(user, 'emr:write')) {
-    return NextResponse.json({ error: 'Clinical permissions required to edit medical history.' }, { status: 403 });
-  }
-
-  if (hasPermission(user, 'patients:write')) {
-    const existing = db.prepare('SELECT * FROM patients WHERE id = ?').get(patientId) as
-      | Record<string, unknown>
-      | undefined;
-    if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-
-    const nextPhone = d.phone ? d.phone.trim() : String(existing.phone);
-    db.prepare(
-      `UPDATE patients
-       SET full_name = COALESCE(?, full_name),
-           full_name_ar = COALESCE(?, full_name_ar),
-           date_of_birth = COALESCE(?, date_of_birth),
-           gender = COALESCE(?, gender),
-           phone = ?,
-           phone_normalized = ?,
-           email = COALESCE(?, email),
-           address = COALESCE(?, address),
-           nationality = COALESCE(?, nationality),
-           preferred_language = COALESCE(?, preferred_language),
-           emergency_contact_name = COALESCE(?, emergency_contact_name),
-           emergency_contact_phone = COALESCE(?, emergency_contact_phone),
-           is_international = COALESCE(?, is_international),
-           notes = COALESCE(?, notes),
-           updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(
-      d.fullName ?? null,
-      d.fullNameAr ?? null,
-      d.dateOfBirth ?? null,
-      d.gender ?? null,
-      nextPhone,
-      normalizePhoneNumber(nextPhone),
-      d.email ?? null,
-      d.address ?? null,
-      d.nationality ?? null,
-      d.preferredLanguage ?? null,
-      d.emergencyContactName ?? null,
-      d.emergencyContactPhone ?? null,
-      d.isInternational === undefined ? null : d.isInternational ? 1 : 0,
-      d.notes ?? null,
-      patientId
-    );
-  }
-
-  if (d.medicalHistory && hasPermission(user, 'emr:write')) {
-    const mh = d.medicalHistory;
-    db.prepare(
-      `INSERT INTO patient_medical_history (patient_id, blood_type, allergies, chronic_conditions, current_medications, past_surgeries, family_history, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(patient_id) DO UPDATE SET
-         blood_type = COALESCE(excluded.blood_type, blood_type),
-         allergies = COALESCE(excluded.allergies, allergies),
-         chronic_conditions = COALESCE(excluded.chronic_conditions, chronic_conditions),
-         current_medications = COALESCE(excluded.current_medications, current_medications),
-         past_surgeries = COALESCE(excluded.past_surgeries, past_surgeries),
-         family_history = COALESCE(excluded.family_history, family_history),
-         updated_by = excluded.updated_by,
-         updated_at = datetime('now')`
-    ).run(
-      patientId,
-      mh.bloodType ?? null,
-      mh.allergies ?? '',
-      mh.chronicConditions ?? '',
-      mh.currentMedications ?? '',
-      mh.pastSurgeries ?? '',
-      mh.familyHistory ?? '',
-      user!.id
-    );
-  }
-
-  recordAuditLog(db, {
-    user,
-    action: 'PATIENT_UPDATED',
-    entityType: 'patient',
-    entityId: patientId,
-    summary: `Updated patient #${patientId} profile${d.medicalHistory ? ' & clinical history' : ''}`,
-  });
-
-  return NextResponse.json({ ok: true });
 }

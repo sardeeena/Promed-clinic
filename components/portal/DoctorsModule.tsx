@@ -5,8 +5,8 @@ import { CalendarOff, CheckCircle2, Clock, Stethoscope } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
 
 interface DoctorRow {
-  id: number;
-  specialty_id: number;
+  id: string;
+  specialty_id: string;
   display_name_en: string;
   display_name_ar: string;
   title_en: string | null;
@@ -17,27 +17,27 @@ interface DoctorRow {
   license_number: string | null;
   consultation_fee_piastres: number;
   slot_duration_minutes: number;
-  is_verified_profile: number;
-  is_publicly_listed: number;
-  is_active: number;
+  is_verified_profile: boolean;
+  is_publicly_listed: boolean;
+  is_active: boolean;
   specialty_en: string;
   specialty_ar: string;
   completed_consultations: number;
 }
 
 interface ScheduleRow {
-  id: number;
-  doctor_id: number;
+  id: string;
+  doctor_id: string;
   day_of_week: number;
   start_time: string;
   end_time: string;
   slot_duration_minutes: number;
-  is_active: number;
+  is_active: boolean;
 }
 
 interface LeaveRow {
-  id: number;
-  doctor_id: number;
+  id: string;
+  doctor_id: string;
   start_date: string;
   end_date: string;
   reason: string | null;
@@ -52,11 +52,11 @@ export function DoctorsModule() {
   const [doctors, setDoctors] = useState<DoctorRow[]>([]);
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [leaves, setLeaves] = useState<LeaveRow[]>([]);
-  const [specialties, setSpecialties] = useState<Array<{ id: number; name_en: string; name_ar: string }>>([]);
+  const [specialties, setSpecialties] = useState<Array<{ id: string; name_en: string; name_ar: string }>>([]);
   const [msg, setMsg] = useState<string | null>(null);
 
   const [docForm, setDocForm] = useState({
-    id: undefined as number | undefined,
+    id: undefined as string | undefined,
     specialtyId: '',
     displayNameEn: '',
     displayNameAr: '',
@@ -127,9 +127,9 @@ export function DoctorsModule() {
       licenseNumber: d.license_number || '',
       consultationFeeEgp: String(Math.round(d.consultation_fee_piastres / 100)),
       slotDurationMinutes: String(d.slot_duration_minutes),
-      isVerifiedProfile: d.is_verified_profile === 1,
-      isPubliclyListed: d.is_publicly_listed === 1,
-      isActive: d.is_active === 1,
+      isVerifiedProfile: Boolean(d.is_verified_profile),
+      isPubliclyListed: Boolean(d.is_publicly_listed),
+      isActive: Boolean(d.is_active),
     });
   };
 
@@ -141,7 +141,7 @@ export function DoctorsModule() {
       body: JSON.stringify({
         action: 'upsert_doctor',
         id: docForm.id,
-        specialtyId: Number(docForm.specialtyId),
+        specialtyId: docForm.specialtyId,
         displayNameEn: docForm.displayNameEn,
         displayNameAr: docForm.displayNameAr,
         titleEn: docForm.titleEn || undefined,
@@ -187,7 +187,7 @@ export function DoctorsModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'set_schedule',
-        doctorId: Number(shiftForm.doctorId),
+        doctorId: shiftForm.doctorId,
         dayOfWeek: Number(shiftForm.dayOfWeek),
         startTime: shiftForm.startTime,
         endTime: shiftForm.endTime,
@@ -208,7 +208,7 @@ export function DoctorsModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'add_leave',
-        doctorId: Number(leaveForm.doctorId),
+        doctorId: leaveForm.doctorId,
         startDate: leaveForm.startDate,
         endDate: leaveForm.endDate,
         reason: leaveForm.reason || undefined,
@@ -240,7 +240,7 @@ export function DoctorsModule() {
             </h3>
             <div className="space-y-3">
               {doctors.map((d) => {
-                const docShifts = schedules.filter((s) => s.doctor_id === d.id && s.is_active === 1);
+                const docShifts = schedules.filter((s) => s.doctor_id === d.id && Boolean(s.is_active));
                 const docLeaves = leaves.filter((l) => l.doctor_id === d.id);
                 return (
                   <div key={d.id} className="rounded-xl border border-slate-200 p-4 text-xs space-y-2">

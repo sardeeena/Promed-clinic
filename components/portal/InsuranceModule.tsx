@@ -6,31 +6,31 @@ import { useAuth, useI18n } from '@/components/AppProviders';
 import { CLAIM_STATUSES, type ClaimStatus } from '@/lib/domain/insurance';
 
 interface ProviderRow {
-  id: number;
+  id: string;
   name: string;
   tpa_administrator: string | null;
   billing_mode: 'direct_billing' | 'reimbursement' | 'both';
   approval_status: 'pending_approval' | 'approved' | 'suspended' | 'expired';
-  publicly_listed: number;
+  publicly_listed: boolean;
   contract_reference: string | null;
 }
 
 interface PolicyRow {
-  id: number;
-  patient_id: number;
+  id: string;
+  patient_id: string;
   patient_number: string;
   patient_name: string;
   provider_name: string;
   provider_approval_status: string;
   policy_number: string;
   patient_share_pct: number;
-  coverage_verified: number;
-  latest_eligible: number | null;
+  coverage_verified: boolean;
+  latest_eligible: boolean | null;
   latest_verification_date: string | null;
 }
 
 interface ClaimRow {
-  id: number;
+  id: string;
   claim_number: string;
   patient_name: string;
   provider_name: string;
@@ -45,7 +45,7 @@ interface ClaimRow {
 }
 
 interface EnquiryRow {
-  id: number;
+  id: string;
   reference_code: string;
   full_name: string;
   nationality: string;
@@ -69,14 +69,14 @@ export function InsuranceModule() {
   const [policies, setPolicies] = useState<PolicyRow[]>([]);
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [enquiries, setEnquiries] = useState<EnquiryRow[]>([]);
-  const [patients, setPatients] = useState<Array<{ id: number; patient_number: string; full_name: string }>>([]);
-  const [invoices, setInvoices] = useState<Array<{ id: number; invoice_number: string; patient_id: number; patient_name: string }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; patient_number: string; full_name: string }>>([]);
+  const [invoices, setInvoices] = useState<Array<{ id: string; invoice_number: string; patient_id: string; patient_name: string }>>([]);
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const [provForm, setProvForm] = useState({
-    id: undefined as number | undefined,
+    id: undefined as string | undefined,
     name: '',
     tpaAdministrator: '',
     billingMode: 'direct_billing' as 'direct_billing' | 'reimbursement' | 'both',
@@ -188,8 +188,8 @@ export function InsuranceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'add_patient_policy',
-        patientId: Number(polForm.patientId),
-        providerId: Number(polForm.providerId),
+        patientId: polForm.patientId,
+        providerId: polForm.providerId,
         policyNumber: polForm.policyNumber,
         policyholderName: polForm.policyholderName,
         patientSharePct: Number(polForm.patientSharePct),
@@ -211,7 +211,7 @@ export function InsuranceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'record_eligibility',
-        patientPolicyId: Number(eligForm.patientPolicyId),
+        patientPolicyId: eligForm.patientPolicyId,
         verificationMethod: eligForm.verificationMethod,
         referenceNumber: eligForm.referenceNumber,
         isEligible: eligForm.isEligible,
@@ -233,7 +233,7 @@ export function InsuranceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_authorisation',
-        patientPolicyId: Number(authForm.patientPolicyId),
+        patientPolicyId: authForm.patientPolicyId,
         requestedServices: authForm.requestedServices,
         estimatedAmountPiastres: Math.round(Number(authForm.estimatedAmountMajor || 0) * 100),
         status: authForm.status,
@@ -257,8 +257,8 @@ export function InsuranceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_claim',
-        invoiceId: Number(claimCreateForm.invoiceId),
-        patientPolicyId: Number(claimCreateForm.patientPolicyId),
+        invoiceId: claimCreateForm.invoiceId,
+        patientPolicyId: claimCreateForm.patientPolicyId,
       }),
     });
     const d = await res.json();
@@ -277,7 +277,7 @@ export function InsuranceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'update_claim_status',
-        claimId: Number(claimUpdateForm.claimId),
+        claimId: claimUpdateForm.claimId,
         status: claimUpdateForm.status,
         approvedAmountPiastres: claimUpdateForm.approvedAmountMajor
           ? Math.round(Number(claimUpdateForm.approvedAmountMajor) * 100)
@@ -293,7 +293,7 @@ export function InsuranceModule() {
     }
   };
 
-  const updateEnquiryStatus = async (enquiryId: number, status: string, coordinatorNotes?: string) => {
+  const updateEnquiryStatus = async (enquiryId: string, status: string, coordinatorNotes?: string) => {
     const res = await authFetch('/api/portal/insurance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -750,7 +750,7 @@ export function InsuranceModule() {
                         tpaAdministrator: pr.tpa_administrator || '',
                         billingMode: pr.billing_mode,
                         approvalStatus: pr.approval_status,
-                        publiclyListed: pr.publicly_listed === 1,
+                        publiclyListed: Boolean(pr.publicly_listed),
                         contractReference: pr.contract_reference || '',
                       })
                     }

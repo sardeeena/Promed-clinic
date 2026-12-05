@@ -6,9 +6,9 @@ import { useAuth, useI18n } from '@/components/AppProviders';
 import { formatCurrency } from '@/lib/domain/finance';
 
 interface InvoiceRow {
-  id: number;
+  id: string;
   invoice_number: string;
-  patient_id: number;
+  patient_id: string;
   patient_number: string;
   patient_name: string;
   currency: 'EGP' | 'USD' | 'EUR' | 'GBP';
@@ -22,13 +22,13 @@ interface InvoiceRow {
   refunded_piastres: number;
   status: string;
   issued_at: string;
-  items: Array<{ id: number; item_type: string; description: string; quantity: number; unit_price_piastres: number; line_total_piastres: number }>;
-  payments: Array<{ id: number; receipt_number: string; payer_type: string; payment_method: string; amount_piastres: number; paid_at: string }>;
-  refunds: Array<{ id: number; refund_number: string; amount_piastres: number; reason: string; refunded_at: string }>;
+  items: Array<{ id: string; item_type: string; description: string; quantity: number; unit_price_piastres: number; line_total_piastres: number }>;
+  payments: Array<{ id: string; receipt_number: string; payer_type: string; payment_method: string; amount_piastres: number; paid_at: string }>;
+  refunds: Array<{ id: string; refund_number: string; amount_piastres: number; reason: string; refunded_at: string }>;
 }
 
 interface ExpenseRow {
-  id: number;
+  id: string;
   vendor_name: string;
   description: string;
   amount_piastres: number;
@@ -40,7 +40,7 @@ interface ExpenseRow {
 }
 
 interface ClosingRow {
-  id: number;
+  id: string;
   closing_date: string;
   cash_collected_piastres: number;
   card_collected_piastres: number;
@@ -52,7 +52,7 @@ interface ClosingRow {
 }
 
 interface DoctorRevRow {
-  id: number;
+  id: string;
   display_name_en: string;
   display_name_ar: string;
   appointment_count: number;
@@ -76,7 +76,7 @@ export function FinanceModule() {
   const [tab, setTab] = useState<'invoices' | 'expenses' | 'closing' | 'reports'>('invoices');
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
-  const [categories, setCategories] = useState<Array<{ id: number; kind: string; name_en: string; name_ar: string }>>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; kind: string; name_en: string; name_ar: string }>>([]);
   const [closings, setClosings] = useState<ClosingRow[]>([]);
   const [doctorRevenue, setDoctorRevenue] = useState<DoctorRevRow[]>([]);
   const [todaySummary, setTodaySummary] = useState({
@@ -87,9 +87,9 @@ export function FinanceModule() {
     cashExpensesPiastres: 0,
   });
 
-  const [patients, setPatients] = useState<Array<{ id: number; patient_number: string; full_name: string }>>([]);
-  const [services, setServices] = useState<Array<{ id: number; name_en: string; name_ar: string; default_price_piastres: number }>>([]);
-  const [policies, setPolicies] = useState<Array<{ id: number; patient_id: number; policy_number: string; provider_name: string }>>([]);
+  const [patients, setPatients] = useState<Array<{ id: string; patient_number: string; full_name: string }>>([]);
+  const [services, setServices] = useState<Array<{ id: string; name_en: string; name_ar: string; default_price_piastres: number }>>([]);
+  const [policies, setPolicies] = useState<Array<{ id: string; patient_id: string; policy_number: string; provider_name: string }>>([]);
 
   const [printInvoice, setPrintInvoice] = useState<InvoiceRow | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -175,7 +175,7 @@ export function FinanceModule() {
   }, [loadAll]);
 
   const handleSelectService = (sid: string) => {
-    const svc = services.find((s) => s.id === Number(sid));
+    const svc = services.find((s) => s.id === sid);
     if (svc) {
       setInvForm((prev) => ({
         ...prev,
@@ -197,14 +197,14 @@ export function FinanceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_invoice',
-        patientId: Number(invForm.patientId),
-        patientPolicyId: invForm.patientPolicyId ? Number(invForm.patientPolicyId) : undefined,
+        patientId: invForm.patientId,
+        patientPolicyId: invForm.patientPolicyId || undefined,
         currency: invForm.currency,
         discountPiastres: Math.round(Number(invForm.discountEgp || 0) * 100),
         discountReason: invForm.discountReason || undefined,
         items: [
           {
-            serviceId: invForm.serviceId ? Number(invForm.serviceId) : undefined,
+            serviceId: invForm.serviceId || undefined,
             itemType: invForm.itemType,
             description: invForm.description,
             quantity: Number(invForm.quantity || 1),
@@ -230,7 +230,7 @@ export function FinanceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'record_payment',
-        invoiceId: Number(payForm.invoiceId),
+        invoiceId: payForm.invoiceId,
         payerType: payForm.payerType,
         paymentMethod: payForm.paymentMethod,
         amountPiastres: Math.round(Number(payForm.amountMajor || 0) * 100),
@@ -254,7 +254,7 @@ export function FinanceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'record_refund',
-        invoiceId: Number(refundForm.invoiceId),
+        invoiceId: refundForm.invoiceId,
         amountPiastres: Math.round(Number(refundForm.amountMajor || 0) * 100),
         refundMethod: refundForm.refundMethod,
         reason: refundForm.reason,
@@ -277,7 +277,7 @@ export function FinanceModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'record_expense',
-        categoryId: Number(expForm.categoryId),
+        categoryId: expForm.categoryId,
         vendorName: expForm.vendorName,
         description: expForm.description,
         amountPiastres: Math.round(Number(expForm.amountMajor || 0) * 100),

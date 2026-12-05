@@ -1,27 +1,72 @@
-# Fresh Install & Database Migrations
+# Fresh Installation, Environment Variables & Data Migration Guide
 
-## Runtime & Database Engine
-Promed Clinics runs on **Next.js 15+ (App Router)** and **Node.js 22+**, using Node’s built-in `node:sqlite` (`DatabaseSync`) engine with foreign-key enforcement (`PRAGMA foreign_keys = ON`), WAL journaling (`PRAGMA journal_mode = WAL`), and ordered idempotent schema migrations.
+## 1. Environment Variable Reference (`.env.example`)
+Copy `.env.example` to `.env.local` for local/self-hosted deployment or configure via hosting/CI Secrets. Never prefix `SUPABASE_SECRET_KEY`, `SMTP_PASS`, `WHATSAPP_CLOUD_API_TOKEN`, or `GEMINI_API_KEY` with `NEXT_PUBLIC_`.
 
-## Fresh Startup Steps
-1. Configure environment variables (or configure via AI Studio Secrets):
-   - `GEMINI_API_KEY` (optional server-only secret if AI features are ever enabled)
-   - `SESSION_SECRET` (recommended 32+ byte random string so staff/patient sessions survive server restarts)
-   - `PROMED_ADMIN_PASSCODE` (recommended bootstrap passcode for claiming the initial Super Admin account)
-   - `PROMED_DB_PATH` (defaults to `./data/promed.db`)
-   - `PROMED_UPLOAD_DIR` (defaults to `./storage/medical_attachments`, outside `public/`)
-2. Install dependencies and start the server:
-   - `npm install`
-   - `npm run build && npm run start` (or `npm run dev` in development on port 3000)
-3. On first boot:
-   - `runMigrations()` creates all 35 tables, indexes, and records applied versions in `schema_migrations`.
-   - `seedInitialClinicData()` inserts the Hurghada branch, 7 RBAC roles & permissions, centrally editable `clinic_settings`, the 6 core specialties from the Promed Clinics banner, configurable duty clinician schedule slots (`is_verified_profile = 0`), financial categories, bilingual notification templates, FAQs, and health articles.
-4. Claim Super Admin Access:
-   - Navigate to `/portal/login`.
-   - When `users` has zero staff accounts, the first-run bootstrap UI lets the clinic owner create the initial `super_admin` account.
-   - No default password is ever shipped in source code.
+| Variable | Visibility | Required | Purpose |
+|---|---|---|---|
+| `APP_URL` / `NEXT_PUBLIC_APP_URL` | Server / Public | Yes | Canonical base URL (`http://localhost:3000` locally; `https://...` in staging/prod) for OAuth/password-reset redirects |
+| `NEXT_PUBLIC_SUPABASE_URL` | Public | Yes (live DB) | Dedicated Promed Clinics Supabase project URL (`https://<ref>.supabase.co`) |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Yes (live DB) | Supabase 2026 Publishable key (`sb_publishable_...`) used by browser + `@supabase/ssr` |
+| `SUPABASE_SECRET_KEY` | **Server-Only** | Yes (live DB) | Supabase 2026 Secret key (`sb_secret_...`) for server routes, atomic RPCs, and private Storage signing |
+| `SMTP_HOST` | Server-Only | Optional | SMTP relay host for Nodemailer transactional emails |
+| `SMTP_PORT` | Server-Only | Optional | SMTP port (`587` STARTTLS or `465` SMTPS) |
+| `SMTP_SECURE` | Server-Only | Optional | `'true'` for SMTPS port 465, `'false'` for port 587 |
+| `SMTP_USER` / `SMTP_PASS` | Server-Only | Optional | SMTP relay credentials |
+| `SMTP_FROM` | Server-Only | Optional | Sender header (`Promed Clinics <no-reply@promedclinics.com>`) |
+| `WHATSAPP_CLOUD_API_TOKEN` | Server-Only | Optional | Meta Graph API bearer token for approved WhatsApp notifications |
+| `WHATSAPP_PHONE_NUMBER_ID` | Server-Only | Optional | Meta WhatsApp Business phone number ID |
+| `GEMINI_API_KEY` | Server-Only | Optional | Runtime AI Studio environment variable (unused unless AI features are enabled) |
 
-## Zero-Fake-Data Policy on Seed
-- Contact phone numbers, working hours, email, and address are flagged `verification_status = 'pending_confirmation'` in `clinic_settings` until clinic leadership confirms them in `/portal` → **Admin, CMS & Audit**.
-- Duty clinician slots are flagged `is_verified_profile = 0` so no fabricated doctor names or degrees are ever shown.
-- No insurance partners or patient testimonials are seeded as approved partnerships until verified and approved by staff.
+---
+
+## 2. Fresh Installation Steps (Local & Staging/Production)
+1. **Install Dependencies & Verify Local Postgres Suite**:
+   ```bash
+   npm ci
+   npm run typecheck
+   npm run lint
+   npm test
+   npm run build
+   ```
+   (`npm test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0007` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
+2. **Apply Schema to a Dedicated Supabase Project (with Approval)**:
+   ```bash
+   supabase link --project-ref <PROMED_PROJECT_REF>
+   supabase db push --linked
+   # Seed baseline non-PHI clinic configuration (branches, roles, permissions, 6 specialties, default duty slots, FAQs, articles):
+   psql "$SUPABASE_DB_URL" -f supabase/seed.sql
+   ```
+3. **Configure Supabase Auth Settings**:
+   - Enable Email + Password provider and TOTP MFA in Supabase Auth (`supabase/config.toml` reflects recommended defaults).
+   - Register `internal.custom_access_token_hook` under **Authentication → Hooks → Customize Access Token (JWT) Claims**.
+   - Add `<APP_URL>/api/auth/callback` to **Authentication → URL Configuration → Redirect URLs**.
+4. **Claim First Super Admin Access (`/portal/login`)**:
+   - On a clean database (`app_bootstrap_state.is_locked = false`), `/portal/login` displays the one-time **Initial Super Admin Bootstrap** form.
+   - Submitting creates the `auth.users` identity, calls `public.claim_first_super_admin(...)`, and permanently locks bootstrap (`is_locked = true`).
+   - Use `/portal` → **Admin, CMS & Audit** to create individual staff accounts, confirm pending clinic settings, enroll TOTP MFA, and verify clinician profiles.
+
+---
+
+## 3. Migration History (`supabase/migrations/`)
+| Migration File | Scope |
+|---|---|
+| `202612050001_extensions_and_core_rbac.sql` | Extensions, `internal` schema, branches, roles/permissions, profiles, bootstrap lock, `system_settings`, JWT token hook |
+| `202612050002_clinic_scheduling_and_patients.sql` | Specialties, services, doctors, schedules/leaves/holidays, normalized patients, appointments + active unique slot index, waiting list |
+| `202612050003_emr_lab_and_attachments.sql` | Signed-immutable EMR encounters, amendments, diagnoses, prescriptions, lab orders/results, medical attachments, retention records |
+| `202612050004_insurance_and_finance.sql` | Insurers, plans, policies, eligibility checks, authorizations/GOP, piastre invoices/payments/refunds/expenses/closings, claims |
+| `202612050005_cms_notifications_audit_and_rpcs.sql` | International enquiries, notifications & deliveries, articles, FAQs, immutable `audit_logs`, `rate_limits`, 9 atomic RPCs |
+| `202612050006_grants_and_rls_policies.sql` | Zero-default REVOKE baseline, minimal `GRANT` matrix, `FORCE ROW LEVEL SECURITY` on all 62 tables, role/ownership policies |
+| `202612050007_storage_buckets_and_rls.sql` | 5 private Storage buckets (10 MiB, PDF/JPEG/PNG/WEBP) and strict `storage.objects` RLS |
+
+---
+
+## 4. Legacy SQLite Inspection & Data Migration Policy (Part O)
+Before deleting legacy SQLite artifacts (`data/promed.db`, `-shm`, `-wal`), a non-destructive row-count inspection was performed across all 46 tables:
+- **Zero real or synthetic PHI/PII found**: `patients = 0`, `users = 0`, `appointments = 0`, `encounters = 0`, `diagnoses = 0`, `prescriptions = 0`, `lab_orders = 0`, `invoices = 0`, `payments = 0`, `claims = 0`, `medical_attachments = 0`, `audit_logs = 0`.
+- **Configuration seed only**: `branches = 1`, `roles = 7`, `permissions = 28`, `role_permissions = 88`, `system_settings/clinic_settings = 14`, `specialties = 6`, `services = 6`, `doctors = 6` (unverified duty slots), `doctor_schedules = 36`, `faqs = 4`, `articles = 3`, `financial_categories = 7`, `notification_templates = 5`.
+- **Migration Decision**: Clean-start initialization using `supabase/migrations/` + `supabase/seed.sql`. Legacy SQLite code and empty database files were removed and ignored via `.gitignore`.
+- **Future Legacy Account Import SOP (if an external SQLite/legacy export with `scrypt` users is ever imported)**:
+  1. Never migrate `scrypt` hashes directly into `auth.users` or weaken password checks; create `auth.users` entries via `supabase.auth.admin.createUser` with temporary high-entropy secrets and `email_confirm: true`.
+  2. Trigger `supabase.auth.admin.generateLink({ type: 'recovery', email })` (or `/portal/login` password reset) so each imported user sets a fresh password under Supabase Auth + re-enrolls TOTP MFA.
+  3. Reconcile exact row counts, foreign keys, SHA-256 attachment checksums in Private Storage, and RLS isolation on staging before any production cutover.

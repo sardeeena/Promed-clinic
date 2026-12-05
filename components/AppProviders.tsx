@@ -2,15 +2,21 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { DICTIONARIES, type Dictionary, type Locale } from '@/lib/i18n/dictionaries';
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { hasSupabasePublicConfig } from '@/lib/supabase/config';
 
 export interface AuthUser {
-  id: number;
+  id: string;
   email: string;
   full_name_en: string;
   full_name_ar: string;
   role_code: string;
-  doctor_id?: number | null;
-  patient_id?: number | null;
+  branch_id?: string | null;
+  doctor_id?: string | null;
+  patient_id?: string | null;
+  mfa_enforced?: boolean;
+  mfa_enabled?: boolean;
+  aal?: 'aal1' | 'aal2';
   permissions: string[];
 }
 
@@ -21,10 +27,12 @@ interface I18nContextValue {
 }
 
 interface AuthContextValue {
-  token: string | null;
   user: AuthUser | null;
-  setSession: (token: string, user: AuthUser) => void;
-  clearSession: () => void;
+  authLoading: boolean;
+  mfaChallengeRequired: boolean;
+  setSession: (user: AuthUser) => void;
+  clearSession: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   authFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
@@ -33,8 +41,9 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>('ar');
-  const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [mfaChallengeRequired, setMfaChallengeRequired] = useState<boolean>(false);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -59,35 +68,108 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     }
   }, [locale]);
 
+  const refreshSession = useCallback(async () => {
+    if (!hasSupabasePublicConfig()) {
+      setUser(null);
+      setMfaChallengeRequired(false);
+      setAuthLoading(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/auth/status', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        setUser(null);
+        setMfaChallengeRequired(false);
+        return;
+      }
+      const data = await res.json();
+      setMfaChallengeRequired(Boolean(data.mfaChallengeRequired));
+      setUser(data.user ?? null);
+    } catch {
+      setUser(null);
+      setMfaChallengeRequired(false);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSession();
+
+    if (!hasSupabasePublicConfig()) {
+      return;
+    }
+
+    const supabase = createSupabaseBrowserClient();
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setUser(null);
+        setMfaChallengeRequired(false);
+        setAuthLoading(false);
+      } else if (
+        event === 'SIGNED_IN' ||
+        event === 'TOKEN_REFRESHED' ||
+        event === 'MFA_CHALLENGE_VERIFIED'
+      ) {
+        void refreshSession();
+      }
+    });
+
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, [refreshSession]);
+
   const setLocale = useCallback((lang: Locale) => {
     setLocaleState(lang);
   }, []);
 
-  // Auth tokens are intentionally stored strictly in React/JS memory (never in localStorage/sessionStorage)
-  const setSession = useCallback((newToken: string, newUser: AuthUser) => {
-    setToken(newToken);
+  // Auth sessions use Supabase SSR HttpOnly cookies only (zero tokens stored in localStorage/sessionStorage)
+  const setSession = useCallback((newUser: AuthUser) => {
     setUser(newUser);
+    setMfaChallengeRequired(false);
+    setAuthLoading(false);
   }, []);
 
-  const clearSession = useCallback(() => {
-    setToken(null);
-    setUser(null);
-  }, []);
-
-  const authFetch = useCallback(
-    (input: RequestInfo | URL, init?: RequestInit) => {
-      const headers = new Headers(init?.headers);
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
+  const clearSession = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (hasSupabasePublicConfig()) {
+        await createSupabaseBrowserClient().auth.signOut().catch(() => {});
       }
-      return fetch(input, { ...init, headers });
-    },
-    [token]
-  );
+    } finally {
+      setUser(null);
+      setMfaChallengeRequired(false);
+    }
+  }, []);
+
+  const authFetch = useCallback((input: RequestInfo | URL, init?: RequestInit) => {
+    return fetch(input, {
+      ...init,
+      credentials: 'same-origin',
+    });
+  }, []);
 
   return (
     <I18nContext.Provider value={{ locale, setLocale, t: DICTIONARIES[locale] }}>
-      <AuthContext.Provider value={{ token, user, setSession, clearSession, authFetch }}>
+      <AuthContext.Provider
+        value={{
+          user,
+          authLoading,
+          mfaChallengeRequired,
+          setSession,
+          clearSession,
+          refreshSession,
+          authFetch,
+        }}
+      >
         {children}
       </AuthContext.Provider>
     </I18nContext.Provider>

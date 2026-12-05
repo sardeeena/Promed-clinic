@@ -1,21 +1,35 @@
-# Deployment & Rollback Runbook
+# Deployment, CI/CD & Rollback Runbook
 
-## Pre-Deployment Checklist
-1. Confirm Secrets are set in runtime environment:
-   - `SESSION_SECRET` (required for multi-restart token stability)
-   - `PROMED_ADMIN_PASSCODE` (if deploying before initial admin bootstrap)
-   - Optional notification secrets: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`
-2. Verify build & tests pass cleanly:
-   - `npx tsx --test lib/domain/*.test.ts`
-   - `npm run lint`
-   - `npm run build`
-3. Ensure persistent volume mounts exist for `./data` (SQLite DB) and `./storage/medical_attachments` (uploaded patient files).
+## 1. GitHub Branching & CI/CD Gates (`.github/workflows/`)
+- **Continuous Integration (`ci.yml`)**: Runs automatically on pull requests and branch pushes with Node.js 22:
+  1. Legacy & Secret Guard (blocks `node:sqlite`, `promed_token`, `PROMED_ADMIN_PASSCODE`, or `SUPABASE_SECRET_KEY` in client components).
+  2. TypeScript check (`npm run typecheck`).
+  3. ESLint (`npm run lint`).
+  4. Full local PGlite PostgreSQL + RLS + atomic RPC + domain test suite (`npm test`).
+  5. Next.js production build (`npm run build`).
+- **Controlled Remote Migration Workflow (`deploy-migrations.yml`)**:
+  - **Manual `workflow_dispatch` only** — never executes automatically against staging or production from unreviewed branches.
+  - Serialized via `concurrency: { group: supabase-migrations-${environment}, cancel-in-progress: false }` so concurrent jobs cannot race on `supabase db push`.
+  - Requires `backup_confirmed == true` and GitHub Environment reviewer approval before running against `production`.
 
-## Deployment
-- Next.js runs in production via `npm run start` on port `3000`.
-- `next.config.ts` keeps `node:sqlite` external (`serverExternalPackages: ['node:sqlite']`).
+---
 
-## Rollback Procedure
-1. Capture a pre-rollback backup of `data/promed.db` and `storage/medical_attachments/`.
-2. Redeploy the previous known-good build artifact.
-3. Because database migrations are strictly additive and tracked via `schema_migrations`, backward-compatible application code resumes safely without dropping data; if a schema change must be reverted, restore the matching pre-upgrade SQLite snapshot from `BACKUP_AND_RESTORATION.md`.
+## 2. Dedicated Supabase Project Setup (Phase 6 — Requires Checkpoint Approval)
+1. Provision or link the dedicated Supabase project (`promed-clinics`) in an approved compliance region (see `SECURITY_AND_PRIVACY.md` §5).
+2. Configure environment secrets in the hosting runtime & GitHub Environments:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+   - `SUPABASE_SECRET_KEY` (server-only)
+   - `APP_URL`, `NEXT_PUBLIC_APP_URL`
+   - Optional: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `WHATSAPP_CLOUD_API_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`
+3. Run `deploy-migrations.yml` against `staging` first, execute `supabase/seed.sql`, register `internal.custom_access_token_hook`, and run full RLS/Storage/Auth smoke tests before `production`.
+4. Deploy Next.js production container (`npm run build && npm run start` on port `3000`).
+
+---
+
+## 3. Rollback Procedure
+1. **Application Rollback**: Re-deploy the previous known-good Next.js container/release artifact. Because schema migrations are additive and versioned in `supabase_migrations.schema_migrations`, backward-compatible app builds resume safely.
+2. **Database + Storage Rollback (If Schema Must Be Reverted)**:
+   - Place the app into maintenance mode to stop writes.
+   - Restore the pre-migration encrypted PostgreSQL snapshot / PITR recovery point AND synchronize Private Storage objects to the matching pre-upgrade state (per `BACKUP_AND_RESTORATION.md`).
+   - Verify `supabase migration list --linked`, row counts, attachment SHA-256 hashes, and RLS isolation before reopening traffic.

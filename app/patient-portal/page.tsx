@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import {
@@ -11,15 +11,18 @@ import {
   LogOut,
   Pill,
   Receipt,
+  Upload,
   UserRound,
 } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { hasSupabasePublicConfig } from '@/lib/supabase/config';
 import { PROMED_ASSETS } from '@/lib/tokens';
 import { formatCurrency } from '@/lib/domain/finance';
 
 interface PortalPayload {
   patient: {
-    id: number;
+    id: string;
     patient_number: string;
     full_name: string;
     phone: string;
@@ -27,7 +30,7 @@ interface PortalPayload {
     nationality: string | null;
   };
   appointments: Array<{
-    id: number;
+    id: string;
     reference_code: string;
     appointment_date: string;
     start_time: string;
@@ -38,7 +41,7 @@ interface PortalPayload {
     specialty_ar: string;
   }>;
   prescriptions: Array<{
-    id: number;
+    id: string;
     prescription_number: string;
     issued_at: string;
     doctor_en: string;
@@ -51,16 +54,16 @@ interface PortalPayload {
     }>;
   }>;
   labResults: Array<{
-    id: number;
+    id: string;
     order_number: string;
     test_name: string;
     status: string;
     result_summary: string | null;
     reference_range: string | null;
-    attachment_id: number | null;
+    attachment_id: string | null;
   }>;
   invoices: Array<{
-    id: number;
+    id: string;
     invoice_number: string;
     currency: string;
     total_piastres: number;
@@ -68,7 +71,7 @@ interface PortalPayload {
     status: string;
   }>;
   attachments: Array<{
-    id: number;
+    id: string;
     category: string;
     original_filename: string;
     created_at: string;
@@ -77,15 +80,26 @@ interface PortalPayload {
 
 export default function PatientPortalPage() {
   const { locale, setLocale } = useI18n();
-  const { user, setSession, clearSession, authFetch } = useAuth();
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const { user, authLoading, setSession, clearSession, authFetch } = useAuth();
+  const [authTab, setAuthTab] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<PortalPayload | null>(null);
+  const [uploadCategory, setUploadCategory] = useState<'insurance_card' | 'passport_id' | 'clinical_report' | 'lab_result' | 'other'>('insurance_card');
+  const [uploading, setUploading] = useState(false);
+
+  const loadPortalData = useCallback(async () => {
+    if (user?.role_code !== 'patient') return;
+    const res = await authFetch('/api/patient-portal');
+    if (res.ok) {
+      setData(await res.json());
+    }
+  }, [user, authFetch]);
 
   useEffect(() => {
     if (user?.role_code !== 'patient') return;
@@ -103,24 +117,26 @@ export default function PatientPortalPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
       const body = await res.json();
       if (!res.ok) {
         setErrorMsg(body.error || 'Login failed');
-      } else if (body.user.role_code !== 'patient') {
+      } else if (body.user?.role_code !== 'patient') {
         setErrorMsg(
           locale === 'ar'
             ? 'هذا الحساب تابع للطاقم الطبي. يرجى استخدام بوابة الإدارة.'
             : 'Staff accounts should sign in via the Staff Portal.'
         );
       } else {
-        setSession(body.token, body.user);
+        setSession(body.user);
       }
     } finally {
       setLoading(false);
@@ -130,25 +146,55 @@ export default function PatientPortalPage() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
       const res = await fetch('/api/auth/register-patient', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fullName, phone, email, password, preferredLanguage: locale }),
       });
       const body = await res.json();
       if (!res.ok) {
         setErrorMsg(body.error || 'Registration failed');
-      } else {
-        setSession(body.token, body.user);
+      } else if (body.user) {
+        setSession(body.user);
       }
     } finally {
       setLoading(false);
     }
   };
 
-  const downloadAttachment = async (attachmentId: number, filename: string) => {
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!hasSupabasePublicConfig()) {
+      setErrorMsg(locale === 'ar' ? 'خدمة استعادة كلمة المرور غير مفعلة بعد.' : 'Supabase Auth is not configured yet.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+        redirectTo: `${window.location.origin}/api/auth/callback?next=/patient-portal`,
+      });
+      if (error) {
+        setErrorMsg(error.message);
+      } else {
+        setInfoMsg(
+          locale === 'ar'
+            ? 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك إذا كان مسجلاً.'
+            : 'If this email is registered, a password reset link has been sent.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const downloadAttachment = async (attachmentId: string, filename: string) => {
     const res = await authFetch(`/api/attachments/${attachmentId}`);
     if (!res.ok) return;
     const blob = await res.blob();
@@ -158,6 +204,32 @@ export default function PatientPortalPage() {
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleSelfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !data) return;
+    setUploading(true);
+    setErrorMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('patientId', data.patient.id);
+      fd.append('category', uploadCategory);
+      const res = await authFetch('/api/attachments', {
+        method: 'POST',
+        body: fd,
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setErrorMsg(b.error || 'Upload failed');
+      } else {
+        await loadPortalData();
+      }
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
   };
 
   return (
@@ -195,7 +267,7 @@ export default function PatientPortalPage() {
             {user && (
               <button
                 type="button"
-                onClick={clearSession}
+                onClick={() => void clearSession()}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -207,7 +279,9 @@ export default function PatientPortalPage() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
-        {!user || user.role_code !== 'patient' ? (
+        {authLoading ? (
+          <p className="text-center py-12 text-sm text-slate-600">Checking session...</p>
+        ) : !user || user.role_code !== 'patient' ? (
           <div className="max-w-md mx-auto bg-white rounded-3xl border border-[#DCD1EE] shadow-sm overflow-hidden">
             <div className="bg-[#441A8D] text-white p-5">
               <h1 className="text-lg font-bold">
@@ -221,30 +295,53 @@ export default function PatientPortalPage() {
             </div>
 
             <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F1FA] rounded-xl">
+              <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F1FA] rounded-xl">
                 <button
                   type="button"
-                  onClick={() => setAuthTab('login')}
+                  onClick={() => {
+                    setAuthTab('login');
+                    setErrorMsg(null);
+                  }}
                   className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                     authTab === 'login' ? 'bg-white text-[#441A8D] shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  {locale === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
+                  {locale === 'ar' ? 'دخول' : 'Sign In'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAuthTab('register')}
+                  onClick={() => {
+                    setAuthTab('register');
+                    setErrorMsg(null);
+                  }}
                   className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
                     authTab === 'register' ? 'bg-white text-[#441A8D] shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  {locale === 'ar' ? 'تفعيل حساب مريض' : 'Activate Account'}
+                  {locale === 'ar' ? 'تفعيل حساب' : 'Activate'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('reset');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                    authTab === 'reset' ? 'bg-white text-[#441A8D] shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  {locale === 'ar' ? 'استعادة' : 'Reset'}
                 </button>
               </div>
 
               {errorMsg && (
                 <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
                   {errorMsg}
+                </p>
+              )}
+              {infoMsg && (
+                <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
+                  {infoMsg}
                 </p>
               )}
 
@@ -274,7 +371,7 @@ export default function PatientPortalPage() {
                     {locale === 'ar' ? 'دخول' : 'Sign In'}
                   </button>
                 </form>
-              ) : (
+              ) : authTab === 'register' ? (
                 <form onSubmit={handleRegister} className="space-y-3">
                   <input
                     type="text"
@@ -315,6 +412,24 @@ export default function PatientPortalPage() {
                     className="w-full rounded-full bg-[#206EB6] hover:bg-[#195a96] text-white font-bold text-sm py-2.5 cursor-pointer"
                   >
                     {locale === 'ar' ? 'إنشاء وتفعيل الحساب' : 'Create Patient Account'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handlePasswordReset} className="space-y-3">
+                  <input
+                    type="email"
+                    required
+                    placeholder={locale === 'ar' ? 'البريد الإلكتروني المسجل' : 'Registered Email'}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full rounded-full bg-[#441A8D] hover:bg-[#650B96] text-white font-bold text-sm py-2.5 cursor-pointer"
+                  >
+                    {locale === 'ar' ? 'إرسال رابط استعادة كلمة المرور' : 'Send Reset Link'}
                   </button>
                 </form>
               )}
@@ -429,11 +544,37 @@ export default function PatientPortalPage() {
                     </span>
                   </div>
                 ))}
+
+                <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <select
+                    value={uploadCategory}
+                    onChange={(e) => setUploadCategory(e.target.value as typeof uploadCategory)}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="insurance_card">{locale === 'ar' ? 'بطاقة تأمين' : 'Insurance Card'}</option>
+                    <option value="passport_id">{locale === 'ar' ? 'جواز سفر / هوية' : 'Passport / ID'}</option>
+                    <option value="clinical_report">{locale === 'ar' ? 'تقرير طبي سابق' : 'Prior Medical Report'}</option>
+                    <option value="lab_result">{locale === 'ar' ? 'نتيجة تحليل' : 'Lab Result'}</option>
+                    <option value="other">{locale === 'ar' ? 'مستند آخر' : 'Other Document'}</option>
+                  </select>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#206EB6] text-white text-xs font-bold cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploading ? '...' : locale === 'ar' ? 'رفع مستند' : 'Upload Document'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                      className="sr-only"
+                      disabled={uploading}
+                      onChange={handleSelfUpload}
+                    />
+                  </label>
+                </div>
+
                 {data.attachments.map((att) => (
                   <button
                     key={att.id}
                     type="button"
-                    onClick={() => downloadAttachment(att.id, att.original_filename)}
+                    onClick={() => void downloadAttachment(att.id, att.original_filename)}
                     className="w-full flex items-center justify-between rounded-xl border border-[#DCD1EE] px-3 py-2 text-xs font-semibold text-[#441A8D] hover:bg-[#F4F1FA] cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2">

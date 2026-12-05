@@ -3,8 +3,8 @@ import { HomePageClient } from '@/components/HomePageClient';
 
 export const dynamic = 'force-dynamic';
 
-export default function HomePage() {
-  const data = loadPublicClinicBundle();
+export default async function HomePage() {
+  const data = await loadPublicClinicBundle();
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'MedicalClinic',

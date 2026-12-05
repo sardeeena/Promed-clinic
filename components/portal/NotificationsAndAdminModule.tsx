@@ -5,7 +5,7 @@ import { Bell, Download, ShieldCheck, Users } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
 
 interface TemplateRow {
-  id: number;
+  id: string;
   code: string;
   channel: string;
   subject_en: string | null;
@@ -15,7 +15,7 @@ interface TemplateRow {
 }
 
 interface NotificationLogRow {
-  id: number;
+  id: string;
   channel: string;
   recipient: string;
   message_body: string;
@@ -89,7 +89,7 @@ export function NotificationsModule() {
               onChange={(e) => setSendForm({ ...sendForm, channel: e.target.value as 'email' | 'whatsapp' | 'sms' })}
               className="rounded-xl border border-slate-200 px-2.5 py-2 bg-white"
             >
-              <option value="email">Email (Resend)</option>
+              <option value="email">Email (SMTP / Nodemailer)</option>
               <option value="whatsapp">WhatsApp Cloud API</option>
               <option value="sms">SMS</option>
             </select>
@@ -182,10 +182,10 @@ export function AdminModule() {
   const { authFetch, user } = useAuth();
 
   const [settings, setSettings] = useState<Array<{ key: string; value: string; verification_status: string; description: string | null }>>([]);
-  const [services, setServices] = useState<Array<{ id: number; specialty_id: number; code: string; name_en: string; name_ar: string; default_price_piastres: number; specialty_en: string }>>([]);
-  const [specialties, setSpecialties] = useState<Array<{ id: number; name_en: string; name_ar: string }>>([]);
-  const [users, setUsers] = useState<Array<{ id: number; email: string; full_name_en: string; role_code: string; is_active: number }>>([]);
-  const [auditLogs, setAuditLogs] = useState<Array<{ id: number; actor_email: string | null; action: string; summary: string; created_at: string }>>([]);
+  const [services, setServices] = useState<Array<{ id: string; specialty_id: string; code: string; name_en: string; name_ar: string; default_price_piastres: number; specialty_en: string }>>([]);
+  const [specialties, setSpecialties] = useState<Array<{ id: string; name_en: string; name_ar: string }>>([]);
+  const [users, setUsers] = useState<Array<{ id: string; email: string; full_name_en: string; role_code: string; is_active: boolean }>>([]);
+  const [auditLogs, setAuditLogs] = useState<Array<{ id: string; actor_email: string | null; action: string; summary: string; created_at: string }>>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -259,11 +259,11 @@ export function AdminModule() {
     }
   };
 
-  const toggleUserActive = async (userId: number, currentActive: number) => {
+  const toggleUserActive = async (userId: string, currentActive: boolean) => {
     const res = await authFetch('/api/portal/admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'toggle_user_active', userId, isActive: currentActive === 0 }),
+      body: JSON.stringify({ action: 'toggle_user_active', userId, isActive: !currentActive }),
     });
     if (res.ok) loadData();
     else setErr((await res.json()).error || 'Cannot update user');
@@ -276,7 +276,7 @@ export function AdminModule() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'upsert_service',
-        specialtyId: Number(newService.specialtyId),
+        specialtyId: newService.specialtyId,
         code: newService.code,
         nameEn: newService.nameEn,
         nameAr: newService.nameAr,

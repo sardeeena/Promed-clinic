@@ -1,491 +1,510 @@
 import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, hasAnyPermission, hasPermission } from '@/lib/auth/rbac';
-import { canTransitionClaimStatus, type ClaimStatus } from '@/lib/domain/insurance';
+import { canTransitionClaimStatus, CLAIM_STATUSES, type ClaimStatus } from '@/lib/domain/insurance';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasAnyPermission(user, ['insurance:read', 'international:manage'])) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyPermission(auth.user, ['insurance:read', 'international:manage'])) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    const [
+      { data: providers },
+      { data: plans },
+      { data: policyRows },
+      { data: eligRows },
+      { data: authRows },
+      { data: claimRows },
+      { data: enquiryRows },
+    ] = await Promise.all([
+      admin.from('insurance_providers').select('*').order('name', { ascending: true }),
+      admin.from('insurance_plans').select('*').order('provider_id').order('plan_name'),
+      admin
+        .from('patient_insurance_policies')
+        .select('*, patients!inner(patient_number, full_name), insurance_providers!inner(name, approval_status)')
+        .order('created_at', { ascending: false }),
+      admin
+        .from('eligibility_checks')
+        .select('*, profiles:verified_by(full_name_en)')
+        .order('verification_date', { ascending: false })
+        .limit(100),
+      admin
+        .from('authorizations')
+        .select('*, guarantees_of_payment(gop_reference, approved_amount_piastres, issued_at, valid_until)')
+        .order('created_at', { ascending: false })
+        .limit(100),
+      admin
+        .from('insurance_claims')
+        .select(
+          `*,
+           patients!inner(patient_number, full_name),
+           insurance_providers!inner(name),
+           invoices!inner(invoice_number)`
+        )
+        .order('created_at', { ascending: false })
+        .limit(100),
+      admin.from('international_enquiries').select('*').order('created_at', { ascending: false }).limit(100),
+    ]);
+
+    const latestEligByPolicy = new Map<string, { is_eligible: boolean; verification_date: string }>();
+    for (const ec of eligRows ?? []) {
+      if (!latestEligByPolicy.has(ec.patient_policy_id)) {
+        latestEligByPolicy.set(ec.patient_policy_id, {
+          is_eligible: Boolean(ec.is_eligible),
+          verification_date: ec.verification_date,
+        });
+      }
+    }
+
+    const policies = (policyRows ?? []).map((pp) => {
+      const pat = pp.patients as unknown as { patient_number: string; full_name: string };
+      const prov = pp.insurance_providers as unknown as { name: string; approval_status: string };
+      const elig = latestEligByPolicy.get(pp.id);
+      return {
+        ...pp,
+        patient_number: pat.patient_number,
+        patient_name: pat.full_name,
+        provider_name: prov.name,
+        provider_approval_status: prov.approval_status,
+        latest_eligible: elig ? (elig.is_eligible ? 1 : 0) : null,
+        latest_verification_date: elig?.verification_date ?? null,
+      };
+    });
+
+    const eligibilityChecks = (eligRows ?? []).map((ec) => ({
+      ...ec,
+      verified_by_name: ((ec.profiles as unknown as { full_name_en?: string } | null)?.full_name_en) ?? 'Coordinator',
+    }));
+
+    const authorisations = (authRows ?? []).map((a) => {
+      const gops = Array.isArray(a.guarantees_of_payment)
+        ? a.guarantees_of_payment
+        : a.guarantees_of_payment
+        ? [a.guarantees_of_payment]
+        : [];
+      const gop = gops[0] as
+        | { gop_reference?: string; approved_amount_piastres?: number; issued_at?: string; valid_until?: string | null }
+        | undefined;
+      return {
+        ...a,
+        gop_reference: gop?.gop_reference ?? null,
+        guaranteed_amount_piastres: gop?.approved_amount_piastres ?? null,
+        gop_issue_date: gop?.issued_at ?? null,
+        gop_expiry_date: gop?.valid_until ?? null,
+      };
+    });
+
+    const claims = (claimRows ?? []).map((c) => {
+      const pat = c.patients as unknown as { patient_number: string; full_name: string };
+      const prov = c.insurance_providers as unknown as { name: string };
+      const inv = c.invoices as unknown as { invoice_number: string };
+      return {
+        ...c,
+        patient_number: pat.patient_number,
+        patient_name: pat.full_name,
+        provider_name: prov.name,
+        invoice_number: inv.invoice_number,
+      };
+    });
+
+    const enquiries = (enquiryRows ?? []).map((e) => ({
+      ...e,
+      full_name: e.patient_name,
+      phone: e.phone_whatsapp,
+    }));
+
+    return jsonNoStore({
+      providers: providers ?? [],
+      plans: plans ?? [],
+      policies,
+      eligibilityChecks,
+      authorisations,
+      claims,
+      enquiries,
+    });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load insurance records');
   }
-
-  const providers = db.prepare('SELECT * FROM insurance_providers ORDER BY name ASC').all();
-  const plans = db.prepare('SELECT * FROM insurance_plans ORDER BY provider_id, plan_name').all();
-  const policies = db
-    .prepare(
-      `SELECT pp.*, p.patient_number, p.full_name as patient_name, ip.name as provider_name, ip.approval_status as provider_approval_status,
-              (SELECT is_eligible FROM eligibility_checks ec WHERE ec.patient_policy_id = pp.id ORDER BY ec.id DESC LIMIT 1) as latest_eligible,
-              (SELECT verification_date FROM eligibility_checks ec WHERE ec.patient_policy_id = pp.id ORDER BY ec.id DESC LIMIT 1) as latest_verification_date
-       FROM patient_policies pp
-       JOIN patients p ON p.id = pp.patient_id
-       JOIN insurance_providers ip ON ip.id = pp.provider_id
-       ORDER BY pp.created_at DESC`
-    )
-    .all();
-
-  const eligibilityChecks = db
-    .prepare(
-      `SELECT ec.*, u.full_name_en as verified_by_name
-       FROM eligibility_checks ec
-       JOIN users u ON u.id = ec.verified_by
-       ORDER BY ec.created_at DESC LIMIT 100`
-    )
-    .all();
-
-  const authorisations = db
-    .prepare(
-      `SELECT a.*, g.gop_reference, g.guaranteed_amount_piastres, g.issue_date as gop_issue_date, g.expiry_date as gop_expiry_date
-       FROM authorisations a
-       LEFT JOIN gop_records g ON g.authorisation_id = a.id
-       ORDER BY a.created_at DESC LIMIT 100`
-    )
-    .all();
-
-  const claims = db
-    .prepare(
-      `SELECT c.*, p.patient_number, p.full_name as patient_name, ip.name as provider_name, i.invoice_number
-       FROM claims c
-       JOIN patients p ON p.id = c.patient_id
-       JOIN insurance_providers ip ON ip.id = c.provider_id
-       JOIN invoices i ON i.id = c.invoice_id
-       ORDER BY c.created_at DESC LIMIT 100`
-    )
-    .all();
-
-  const enquiries = db
-    .prepare(`SELECT * FROM international_enquiries ORDER BY created_at DESC LIMIT 100`)
-    .all();
-
-  return NextResponse.json({
-    providers,
-    plans,
-    policies,
-    eligibilityChecks,
-    authorisations,
-    claims,
-    enquiries,
-  });
 }
 
 const InsuranceActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('upsert_provider'),
-    id: z.number().int().positive().optional(),
+    id: z.string().uuid().optional(),
     name: z.string().min(2).max(160),
     tpaAdministrator: z.string().max(160).optional(),
-    contactPerson: z.string().max(120).optional(),
     phone: z.string().max(40).optional(),
     email: z.string().max(160).optional(),
     billingMode: z.enum(['direct_billing', 'reimbursement', 'both']).default('reimbursement'),
     approvalStatus: z.enum(['pending_approval', 'approved', 'suspended', 'expired']).default('pending_approval'),
     publiclyListed: z.boolean().default(false),
     contractReference: z.string().max(120).optional(),
-    effectiveDate: z.string().optional(),
     expiryDate: z.string().optional(),
-    requiredDocuments: z.string().max(600).optional(),
-    submissionRules: z.string().max(600).optional(),
+    notes: z.string().max(600).optional(),
   }),
   z.object({
     action: z.literal('add_patient_policy'),
-    patientId: z.number().int().positive(),
-    providerId: z.number().int().positive(),
-    planId: z.number().int().positive().optional(),
+    patientId: z.string().uuid(),
+    providerId: z.string().uuid(),
+    planId: z.string().uuid().optional(),
     policyNumber: z.string().min(2).max(120),
-    cardNumber: z.string().max(120).optional(),
+    memberId: z.string().max(120).optional(),
     policyholderName: z.string().min(2).max(140),
-    dependantsNotes: z.string().max(300).optional(),
     coverageStart: z.string().optional(),
     coverageEnd: z.string().optional(),
     patientSharePct: z.number().int().min(0).max(100).default(0),
     deductiblePiastres: z.number().int().min(0).default(0),
     coverageLimitPiastres: z.number().int().min(0).optional(),
-    currency: z.enum(['EGP', 'USD', 'EUR', 'GBP']).default('EGP'),
-    exclusions: z.string().max(500).optional(),
+    notes: z.string().max(500).optional(),
   }),
   z.object({
     action: z.literal('record_eligibility'),
-    patientPolicyId: z.number().int().positive(),
-    appointmentId: z.number().int().positive().optional(),
+    patientPolicyId: z.string().uuid(),
     verificationMethod: z.enum(['portal', 'phone', 'email', 'tpa_api', 'written_confirmation']),
     referenceNumber: z.string().min(2).max(120),
     isEligible: z.boolean(),
-    approvedServices: z.string().max(500).optional(),
     coverageNotes: z.string().max(500).optional(),
   }),
   z.object({
     action: z.literal('create_authorisation'),
-    patientPolicyId: z.number().int().positive(),
-    encounterId: z.number().int().positive().optional(),
+    patientPolicyId: z.string().uuid(),
+    appointmentId: z.string().uuid().optional(),
     requestedServices: z.string().min(2).max(500),
     estimatedAmountPiastres: z.number().int().min(0),
     currency: z.enum(['EGP', 'USD', 'EUR', 'GBP']).default('EGP'),
     status: z.enum(['pending', 'approved', 'partially_approved', 'rejected', 'expired']).default('pending'),
     authReference: z.string().max(120).optional(),
-    approvedLimitPiastres: z.number().int().min(0).optional(),
     validUntil: z.string().optional(),
     gopReference: z.string().max(120).optional(),
     gopAmountPiastres: z.number().int().min(0).optional(),
+    notes: z.string().max(500).optional(),
   }),
   z.object({
     action: z.literal('create_claim'),
-    invoiceId: z.number().int().positive(),
-    patientPolicyId: z.number().int().positive(),
-    authorisationId: z.number().int().positive().optional(),
-    gopId: z.number().int().positive().optional(),
+    invoiceId: z.string().uuid(),
+    patientPolicyId: z.string().uuid(),
+    gopId: z.string().uuid().optional(),
   }),
   z.object({
     action: z.literal('update_claim_status'),
-    claimId: z.number().int().positive(),
-    status: z.enum([
-      'draft',
-      'awaiting_verification',
-      'awaiting_authorisation',
-      'ready_for_submission',
-      'submitted',
-      'pending',
-      'partially_approved',
-      'approved',
-      'rejected',
-      'paid',
-      'closed',
-    ]),
+    claimId: z.string().uuid(),
+    status: z.enum(CLAIM_STATUSES),
     approvedAmountPiastres: z.number().int().min(0).optional(),
     paidAmountPiastres: z.number().int().min(0).optional(),
-    insurerResponseNotes: z.string().max(600).optional(),
+    notes: z.string().max(600).optional(),
     rejectionReason: z.string().max(500).optional(),
   }),
   z.object({
     action: z.literal('update_enquiry'),
-    enquiryId: z.number().int().positive(),
+    enquiryId: z.string().uuid(),
     status: z.enum(['new', 'contacted', 'collecting_docs', 'eligibility_pending', 'appointment_scheduled', 'closed']),
     coordinatorNotes: z.string().max(1000).optional(),
   }),
 ]);
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
 
-  const parsed = InsuranceActionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid insurance payload', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const p = parsed.data;
-
-  if (p.action === 'update_enquiry') {
-    if (!hasPermission(user, 'international:manage')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    const parsed = InsuranceActionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid insurance payload', issues: parsed.error.issues }, { status: 400 });
     }
-    db.prepare(
-      `UPDATE international_enquiries
-       SET status = ?, coordinator_notes = COALESCE(?, coordinator_notes), assigned_to = ?, updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(p.status, p.coordinatorNotes ?? null, user.id, p.enquiryId);
-    recordAuditLog(db, {
-      user,
-      action: 'INTERNATIONAL_ENQUIRY_UPDATED',
-      entityType: 'international_enquiry',
-      entityId: p.enquiryId,
-      summary: `International enquiry #${p.enquiryId} moved to ${p.status}`,
-    });
-    return NextResponse.json({ ok: true });
-  }
 
-  if (!hasPermission(user, 'insurance:write')) {
-    return NextResponse.json({ error: 'Forbidden: insurance coordinator permission required' }, { status: 403 });
-  }
+    const p = parsed.data;
+    const admin = getSupabaseAdminClient();
 
-  if (p.action === 'upsert_provider') {
-    if (p.id) {
-      db.prepare(
-        `UPDATE insurance_providers
-         SET name = ?, tpa_administrator = ?, contact_person = ?, phone = ?, email = ?, billing_mode = ?,
-             approval_status = ?, publicly_listed = ?, contract_reference = ?, effective_date = ?, expiry_date = ?,
-             required_documents = ?, submission_rules = ?, updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(
-        p.name.trim(),
-        p.tpaAdministrator ?? null,
-        p.contactPerson ?? null,
-        p.phone ?? null,
-        p.email ?? null,
-        p.billingMode,
-        p.approvalStatus,
-        p.publiclyListed ? 1 : 0,
-        p.contractReference ?? null,
-        p.effectiveDate ?? null,
-        p.expiryDate ?? null,
-        p.requiredDocuments ?? null,
-        p.submissionRules ?? null,
-        p.id
-      );
-      recordAuditLog(db, {
-        user,
-        action: 'INSURANCE_PROVIDER_UPDATED',
-        entityType: 'insurance_provider',
-        entityId: p.id,
-        summary: `Updated insurer ${p.name} (approval=${p.approvalStatus}, public=${p.publiclyListed})`,
+    if (p.action === 'update_enquiry') {
+      if (!hasPermission(auth.user, 'international:manage')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { error: enqErr } = await admin
+        .from('international_enquiries')
+        .update({
+          status: p.status,
+          coordinator_notes: p.coordinatorNotes ?? undefined,
+          assigned_to: auth.user.id,
+        })
+        .eq('id', p.enquiryId);
+      if (enqErr) return jsonNoStore({ error: enqErr.message }, { status: 400 });
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'INTERNATIONAL_ENQUIRY_UPDATED',
+        entityType: 'international_enquiry',
+        entityId: p.enquiryId,
+        summary: `International enquiry ${p.enquiryId} moved to ${p.status}`,
       });
-      return NextResponse.json({ providerId: p.id });
+      return jsonNoStore({ ok: true });
     }
 
-    const res = db
-      .prepare(
-        `INSERT INTO insurance_providers (name, tpa_administrator, contact_person, phone, email, billing_mode, approval_status, publicly_listed, contract_reference, effective_date, expiry_date, required_documents, submission_rules)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        p.name.trim(),
-        p.tpaAdministrator ?? null,
-        p.contactPerson ?? null,
-        p.phone ?? null,
-        p.email ?? null,
-        p.billingMode,
-        p.approvalStatus,
-        p.publiclyListed ? 1 : 0,
-        p.contractReference ?? null,
-        p.effectiveDate ?? null,
-        p.expiryDate ?? null,
-        p.requiredDocuments ?? null,
-        p.submissionRules ?? null
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'INSURANCE_PROVIDER_CREATED',
-      entityType: 'insurance_provider',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Added insurer ${p.name} (${p.approvalStatus})`,
-    });
-    return NextResponse.json({ providerId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
+    if (!hasPermission(auth.user, 'insurance:write')) {
+      return jsonNoStore({ error: 'Forbidden: insurance coordinator permission required' }, { status: 403 });
+    }
 
-  if (p.action === 'add_patient_policy') {
-    const res = db
-      .prepare(
-        `INSERT INTO patient_policies (patient_id, provider_id, plan_id, policy_number, card_number, policyholder_name, dependants_notes, coverage_start, coverage_end, patient_share_pct, deductible_piastres, coverage_limit_piastres, currency, exclusions, coverage_verified)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-      )
-      .run(
-        p.patientId,
-        p.providerId,
-        p.planId ?? null,
-        p.policyNumber.trim(),
-        p.cardNumber ?? null,
-        p.policyholderName.trim(),
-        p.dependantsNotes ?? null,
-        p.coverageStart ?? null,
-        p.coverageEnd ?? null,
-        p.patientSharePct,
-        p.deductiblePiastres,
-        p.coverageLimitPiastres ?? null,
-        p.currency,
-        p.exclusions ?? null
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'PATIENT_POLICY_ADDED',
-      entityType: 'patient_policy',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Added unverified policy ${p.policyNumber} for patient #${p.patientId}`,
-    });
-    return NextResponse.json({ policyId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
+    if (p.action === 'upsert_provider') {
+      const row = {
+        name: p.name.trim(),
+        tpa_administrator: p.tpaAdministrator ?? null,
+        contact_phone: p.phone ?? null,
+        contact_email: p.email ?? null,
+        billing_mode: p.billingMode,
+        approval_status: p.approvalStatus,
+        publicly_listed: p.publiclyListed,
+        contract_reference: p.contractReference ?? null,
+        contract_valid_until: p.expiryDate || null,
+        notes: p.notes ?? null,
+      };
 
-  if (p.action === 'record_eligibility') {
-    const id = withTransaction(db, () => {
-      const res = db
-        .prepare(
-          `INSERT INTO eligibility_checks (patient_policy_id, appointment_id, verification_date, verification_method, verified_by, reference_number, is_eligible, approved_services, coverage_notes)
-           VALUES (?, ?, datetime('now'), ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          p.patientPolicyId,
-          p.appointmentId ?? null,
-          p.verificationMethod,
-          user.id,
-          p.referenceNumber.trim(),
-          p.isEligible ? 1 : 0,
-          p.approvedServices ?? null,
-          p.coverageNotes ?? null
-        );
-      db.prepare(`UPDATE patient_policies SET coverage_verified = ?, updated_at = datetime('now') WHERE id = ?`).run(
-        p.isEligible ? 1 : 0,
-        p.patientPolicyId
-      );
-      recordAuditLog(db, {
-        user,
+      if (p.id) {
+        const { error: updErr } = await admin.from('insurance_providers').update(row).eq('id', p.id);
+        if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+        await recordAuditLog({
+          user: auth.user,
+          action: 'INSURANCE_PROVIDER_UPDATED',
+          entityType: 'insurance_provider',
+          entityId: p.id,
+          summary: `Updated insurer ${p.name} (approval=${p.approvalStatus}, public=${p.publiclyListed})`,
+        });
+        return jsonNoStore({ providerId: p.id });
+      }
+
+      const { data: created, error: insErr } = await admin
+        .from('insurance_providers')
+        .insert(row)
+        .select('id')
+        .single();
+      if (insErr || !created) return jsonNoStore({ error: insErr?.message || 'Unable to save provider' }, { status: 400 });
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'INSURANCE_PROVIDER_CREATED',
+        entityType: 'insurance_provider',
+        entityId: created.id,
+        summary: `Added insurer ${p.name} (${p.approvalStatus})`,
+      });
+      return jsonNoStore({ providerId: created.id }, { status: 201 });
+    }
+
+    if (p.action === 'add_patient_policy') {
+      const { data: created, error: polErr } = await admin
+        .from('patient_insurance_policies')
+        .insert({
+          patient_id: p.patientId,
+          provider_id: p.providerId,
+          plan_id: p.planId ?? null,
+          policy_number: p.policyNumber.trim(),
+          member_id: p.memberId ?? null,
+          policyholder_name: p.policyholderName.trim(),
+          coverage_start: p.coverageStart || null,
+          coverage_end: p.coverageEnd || null,
+          patient_share_pct: p.patientSharePct,
+          deductible_piastres: p.deductiblePiastres,
+          coverage_limit_piastres: p.coverageLimitPiastres ?? null,
+          coverage_verified: false,
+          notes: p.notes ?? null,
+        })
+        .select('id')
+        .single();
+
+      if (polErr || !created) return jsonNoStore({ error: polErr?.message || 'Unable to save policy' }, { status: 400 });
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'PATIENT_POLICY_ADDED',
+        entityType: 'patient_policy',
+        entityId: created.id,
+        summary: `Added unverified policy ${p.policyNumber} for patient ${p.patientId}`,
+      });
+      return jsonNoStore({ policyId: created.id }, { status: 201 });
+    }
+
+    if (p.action === 'record_eligibility') {
+      const { data: elig, error: elErr } = await admin
+        .from('eligibility_checks')
+        .insert({
+          patient_policy_id: p.patientPolicyId,
+          verification_method: p.verificationMethod,
+          verified_by: auth.user.id,
+          reference_number: p.referenceNumber.trim(),
+          is_eligible: p.isEligible,
+          coverage_notes: p.coverageNotes ?? null,
+        })
+        .select('id')
+        .single();
+
+      if (elErr || !elig) return jsonNoStore({ error: elErr?.message || 'Unable to log eligibility check' }, { status: 400 });
+
+      await admin
+        .from('patient_insurance_policies')
+        .update({ coverage_verified: p.isEligible })
+        .eq('id', p.patientPolicyId);
+
+      await recordAuditLog({
+        user: auth.user,
         action: 'ELIGIBILITY_VERIFIED',
         entityType: 'patient_policy',
         entityId: p.patientPolicyId,
         summary: `Eligibility check ref ${p.referenceNumber}: eligible=${p.isEligible}`,
       });
-      return Number(res.lastInsertRowid);
-    });
-    return NextResponse.json({ eligibilityId: id }, { status: 201 });
-  }
+      return jsonNoStore({ eligibilityId: elig.id }, { status: 201 });
+    }
 
-  if (p.action === 'create_authorisation') {
-    const authId = withTransaction(db, () => {
-      const res = db
-        .prepare(
-          `INSERT INTO authorisations (patient_policy_id, encounter_id, requested_services, estimated_amount_piastres, currency, status, auth_reference, approved_limit_piastres, valid_until, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          p.patientPolicyId,
-          p.encounterId ?? null,
-          p.requestedServices.trim(),
-          p.estimatedAmountPiastres,
-          p.currency,
-          p.status,
-          p.authReference ?? null,
-          p.approvedLimitPiastres ?? null,
-          p.validUntil ?? null,
-          user.id
-        );
-      const id = Number(res.lastInsertRowid);
+    if (p.action === 'create_authorisation') {
+      const { data: authRow, error: aErr } = await admin
+        .from('authorizations')
+        .insert({
+          patient_policy_id: p.patientPolicyId,
+          appointment_id: p.appointmentId ?? null,
+          requested_services: p.requestedServices.trim(),
+          estimated_amount_piastres: p.estimatedAmountPiastres,
+          status: p.status,
+          auth_reference: p.authReference ?? null,
+          valid_until: p.validUntil || null,
+          requested_by: auth.user.id,
+          notes: p.notes ?? null,
+        })
+        .select('id')
+        .single();
+
+      if (aErr || !authRow) return jsonNoStore({ error: aErr?.message || 'Unable to create authorization' }, { status: 400 });
+
       if (p.gopReference && p.gopAmountPiastres !== undefined) {
-        const policy = db
-          .prepare(
-            `SELECT ip.name FROM patient_policies pp JOIN insurance_providers ip ON ip.id = pp.provider_id WHERE pp.id = ?`
-          )
-          .get(p.patientPolicyId) as { name: string } | undefined;
-        db.prepare(
-          `INSERT INTO gop_records (authorisation_id, gop_reference, issued_by_insurer, guaranteed_amount_piastres, currency, issue_date, expiry_date)
-           VALUES (?, ?, ?, ?, ?, date('now'), ?)`
-        ).run(
-          id,
-          p.gopReference.trim(),
-          policy?.name ?? 'Insurer',
-          p.gopAmountPiastres,
-          p.currency,
-          p.validUntil ?? null
-        );
+        await admin.from('guarantees_of_payment').insert({
+          authorization_id: authRow.id,
+          patient_policy_id: p.patientPolicyId,
+          gop_reference: p.gopReference.trim(),
+          approved_amount_piastres: p.gopAmountPiastres,
+          currency: p.currency,
+          valid_until: p.validUntil || null,
+          status: 'active',
+          recorded_by: auth.user.id,
+        });
       }
-      recordAuditLog(db, {
-        user,
+
+      await recordAuditLog({
+        user: auth.user,
         action: 'AUTHORISATION_CREATED',
         entityType: 'authorisation',
-        entityId: id,
-        summary: `Created pre-auth #${id} (${p.status})`,
+        entityId: authRow.id,
+        summary: `Created pre-auth ${authRow.id} (${p.status})`,
       });
-      return id;
-    });
-    return NextResponse.json({ authorisationId: authId }, { status: 201 });
-  }
+      return jsonNoStore({ authorisationId: authRow.id }, { status: 201 });
+    }
 
-  if (p.action === 'create_claim') {
-    const claim = withTransaction(db, () => {
-      const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(p.invoiceId) as
-        | { id: number; patient_id: number; total_piastres: number; currency: string }
-        | undefined;
-      const pol = db
-        .prepare('SELECT id, provider_id, coverage_verified FROM patient_policies WHERE id = ?')
-        .get(p.patientPolicyId) as
-        | { id: number; provider_id: number; coverage_verified: number }
-        | undefined;
-      if (!inv || !pol) return { error: 'Invoice or patient policy not found' as const };
+    if (p.action === 'create_claim') {
+      const [{ data: inv }, { data: pol }, { data: invItems }] = await Promise.all([
+        admin.from('invoices').select('id, patient_id, total_piastres, currency').eq('id', p.invoiceId).maybeSingle(),
+        admin
+          .from('patient_insurance_policies')
+          .select('id, provider_id, coverage_verified')
+          .eq('id', p.patientPolicyId)
+          .maybeSingle(),
+        admin.from('invoice_items').select('id, description, line_total_piastres').eq('invoice_id', p.invoiceId),
+      ]);
 
-      const seq = (db.prepare('SELECT COUNT(*) as cnt FROM claims').get() as { cnt: number }).cnt + 1;
-      const claimNumber = `CLM-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}-${crypto
+      if (!inv || !pol) {
+        return jsonNoStore({ error: 'Invoice or patient policy not found' }, { status: 404 });
+      }
+
+      const { count } = await admin.from('insurance_claims').select('id', { count: 'exact', head: true });
+      const claimNumber = `CLM-${new Date().getFullYear()}-${String((count ?? 0) + 10001).padStart(5, '0')}-${crypto
         .randomBytes(1)
         .toString('hex')
         .toUpperCase()}`;
 
-      const initialStatus: ClaimStatus = pol.coverage_verified ? 'ready_for_submission' : 'awaiting_verification';
+      const initialStatus: ClaimStatus = pol.coverage_verified ? 'ready_for_submission' : 'draft';
+      const { data: claim, error: clmErr } = await admin
+        .from('insurance_claims')
+        .insert({
+          claim_number: claimNumber,
+          invoice_id: inv.id,
+          patient_id: inv.patient_id,
+          provider_id: pol.provider_id,
+          patient_policy_id: pol.id,
+          gop_id: p.gopId ?? null,
+          status: initialStatus,
+          claimed_amount_piastres: inv.total_piastres,
+          currency: inv.currency,
+          created_by: auth.user.id,
+        })
+        .select('id')
+        .single();
 
-      const res = db
-        .prepare(
-          `INSERT INTO claims (claim_number, invoice_id, patient_id, provider_id, patient_policy_id, authorisation_id, gop_id, status, claimed_amount_piastres, currency, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          claimNumber,
-          inv.id,
-          inv.patient_id,
-          pol.provider_id,
-          pol.id,
-          p.authorisationId ?? null,
-          p.gopId ?? null,
-          initialStatus,
-          inv.total_piastres,
-          inv.currency,
-          user.id
+      if (clmErr || !claim) return jsonNoStore({ error: clmErr?.message || 'Unable to create claim' }, { status: 400 });
+
+      if (invItems && invItems.length > 0) {
+        await admin.from('insurance_claim_items').insert(
+          invItems.map((it) => ({
+            claim_id: claim.id,
+            invoice_item_id: it.id,
+            service_description: it.description,
+            claimed_amount_piastres: it.line_total_piastres,
+          }))
         );
-      const claimId = Number(res.lastInsertRowid);
-      const invItems = db.prepare('SELECT id, line_total_piastres FROM invoice_items WHERE invoice_id = ?').all(inv.id) as Array<{
-        id: number;
-        line_total_piastres: number;
-      }>;
-      for (const item of invItems) {
-        db.prepare(
-          `INSERT INTO claim_line_items (claim_id, invoice_item_id, claimed_piastres) VALUES (?, ?, ?)`
-        ).run(claimId, item.id, item.line_total_piastres);
       }
 
-      recordAuditLog(db, {
-        user,
+      await recordAuditLog({
+        user: auth.user,
         action: 'CLAIM_CREATED',
         entityType: 'claim',
-        entityId: claimId,
-        summary: `Created claim ${claimNumber} (${initialStatus}) for invoice #${inv.id}`,
+        entityId: claim.id,
+        summary: `Created claim ${claimNumber} (${initialStatus}) for invoice ${inv.id}`,
       });
-      return { claimId, claimNumber, status: initialStatus };
+      return jsonNoStore({ claimId: claim.id, claimNumber, status: initialStatus }, { status: 201 });
+    }
+
+    const { data: existingClaim } = await admin
+      .from('insurance_claims')
+      .select('id, claim_number, status, resubmission_count, submitted_at')
+      .eq('id', p.claimId)
+      .maybeSingle();
+
+    if (!existingClaim) return jsonNoStore({ error: 'Claim not found' }, { status: 404 });
+
+    const currentStatus = existingClaim.status as ClaimStatus;
+    if (!canTransitionClaimStatus(currentStatus, p.status)) {
+      return jsonNoStore(
+        { error: `Invalid claim status transition from ${currentStatus} to ${p.status}` },
+        { status: 400 }
+      );
+    }
+
+    const isResubmit = currentStatus === 'rejected' && p.status === 'submitted';
+    const updates: Record<string, unknown> = {
+      status: p.status,
+      resubmission_count: existingClaim.resubmission_count + (isResubmit ? 1 : 0),
+    };
+    if (p.approvedAmountPiastres !== undefined) updates.approved_amount_piastres = p.approvedAmountPiastres;
+    if (p.paidAmountPiastres !== undefined) updates.paid_amount_piastres = p.paidAmountPiastres;
+    if (p.notes !== undefined) updates.notes = p.notes;
+    if (p.rejectionReason !== undefined) updates.rejection_reason = p.rejectionReason;
+    if (p.status === 'submitted' && !existingClaim.submitted_at) {
+      updates.submitted_at = new Date().toISOString();
+    }
+
+    const { error: updErr } = await admin.from('insurance_claims').update(updates).eq('id', existingClaim.id);
+    if (updErr) return jsonNoStore({ error: updErr.message }, { status: 400 });
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'CLAIM_STATUS_UPDATED',
+      entityType: 'claim',
+      entityId: existingClaim.id,
+      summary: `Claim ${existingClaim.claim_number}: ${currentStatus} -> ${p.status}`,
     });
 
-    if ('error' in claim) return NextResponse.json({ error: claim.error }, { status: 404 });
-    return NextResponse.json(claim, { status: 201 });
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return handleApiError(err, 'Unable to process insurance request');
   }
-
-  // update_claim_status
-  const existingClaim = db.prepare('SELECT * FROM claims WHERE id = ?').get(p.claimId) as
-    | { id: number; claim_number: string; status: ClaimStatus; resubmission_count: number }
-    | undefined;
-  if (!existingClaim) return NextResponse.json({ error: 'Claim not found' }, { status: 404 });
-
-  if (!canTransitionClaimStatus(existingClaim.status, p.status)) {
-    return NextResponse.json(
-      { error: `Invalid claim status transition from ${existingClaim.status} to ${p.status}` },
-      { status: 400 }
-    );
-  }
-
-  const isResubmit = existingClaim.status === 'rejected' && p.status === 'submitted';
-  db.prepare(
-    `UPDATE claims
-     SET status = ?,
-         approved_amount_piastres = COALESCE(?, approved_amount_piastres),
-         paid_amount_piastres = COALESCE(?, paid_amount_piastres),
-         insurer_response_notes = COALESCE(?, insurer_response_notes),
-         rejection_reason = COALESCE(?, rejection_reason),
-         submitted_at = CASE WHEN ? = 'submitted' AND submitted_at IS NULL THEN datetime('now') ELSE submitted_at END,
-         resubmission_count = resubmission_count + ?,
-         updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(
-    p.status,
-    p.approvedAmountPiastres ?? null,
-    p.paidAmountPiastres ?? null,
-    p.insurerResponseNotes ?? null,
-    p.rejectionReason ?? null,
-    p.status,
-    isResubmit ? 1 : 0,
-    existingClaim.id
-  );
-
-  recordAuditLog(db, {
-    user,
-    action: 'CLAIM_STATUS_UPDATED',
-    entityType: 'claim',
-    entityId: existingClaim.id,
-    summary: `Claim ${existingClaim.claim_number}: ${existingClaim.status} -> ${p.status}`,
-  });
-
-  return NextResponse.json({ ok: true });
 }

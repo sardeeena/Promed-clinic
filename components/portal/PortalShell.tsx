@@ -45,7 +45,7 @@ export function PortalShell({
   const { user, clearSession, authFetch } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mfaModal, setMfaModal] = useState(false);
-  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null);
+  const [mfaSetup, setMfaSetup] = useState<{ factorId: string; secret: string; otpauthUrl: string } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaStatusMsg, setMfaStatusMsg] = useState<string | null>(null);
 
@@ -87,11 +87,16 @@ export function PortalShell({
     const res = await authFetch('/api/auth/mfa', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'enable', totpCode: mfaCode }),
+      body: JSON.stringify({
+        action: 'enable',
+        factorId: mfaSetup?.factorId,
+        totpCode: mfaCode,
+      }),
     });
     if (res.ok) {
       setMfaStatusMsg(locale === 'ar' ? 'تم تفعيل التحقق الثنائي بنجاح.' : 'MFA enabled on your account.');
       setMfaSetup(null);
+      setMfaCode('');
     } else {
       const b = await res.json();
       setMfaStatusMsg(b.error || 'Verification failed');
@@ -213,7 +218,7 @@ export function PortalShell({
             </button>
             <button
               type="button"
-              onClick={clearSession}
+              onClick={() => void clearSession()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />

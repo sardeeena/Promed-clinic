@@ -216,7 +216,7 @@ export function ArticlesView({ data, selectedSlug }: { data: PublicClinicBundle;
 
 export function FaqView({ data }: { data: PublicClinicBundle }) {
   const { locale, t } = useI18n();
-  const [openId, setOpenId] = useState<number | null>(data.faqs[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(data.faqs[0]?.id ?? null);
 
   return (
     <PublicShell

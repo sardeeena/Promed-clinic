@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CLAIM_STATUSES,
   canTransitionClaimStatus,
   computeInsurerAndPatientShares,
   evaluateCoverageEligibility,
@@ -54,11 +55,14 @@ test('direct billing requires pre-auth approval when plan requires preauth', () 
   assert.equal(allowed.coveredForDirectBilling, true);
 });
 
-test('claim status transitions enforce valid workflow states', () => {
-  assert.equal(canTransitionClaimStatus('draft', 'awaiting_verification'), true);
+test('claim status transitions enforce PostgreSQL 8-state workflow rules', () => {
+  assert.equal(CLAIM_STATUSES.length, 8);
+  assert.equal(canTransitionClaimStatus('draft', 'ready_for_submission'), true);
+  assert.equal(canTransitionClaimStatus('ready_for_submission', 'submitted'), true);
   assert.equal(canTransitionClaimStatus('submitted', 'rejected'), true);
   assert.equal(canTransitionClaimStatus('rejected', 'submitted'), true); // resubmission
-  assert.equal(canTransitionClaimStatus('closed', 'draft'), false);
+  assert.equal(canTransitionClaimStatus('approved', 'paid'), true);
+  assert.equal(canTransitionClaimStatus('paid', 'draft'), false);
 });
 
 test('insurer and patient share breakdown handles deductible, co-pay, and limit', () => {

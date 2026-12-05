@@ -1,24 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db/connection';
+import { createSupabaseAnonClient } from '@/lib/supabase/server';
 import { getCairoTodayIso, getDoctorAvailableSlots } from '@/lib/domain/booking';
+import { handleApiError } from '@/lib/security';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const doctorIdParam = req.nextUrl.searchParams.get('doctorId');
-  const dateParam = req.nextUrl.searchParams.get('date') || getCairoTodayIso();
+  try {
+    const doctorId = req.nextUrl.searchParams.get('doctorId')?.trim() || '';
+    const dateParam = req.nextUrl.searchParams.get('date')?.trim() || getCairoTodayIso();
 
-  const doctorId = Number(doctorIdParam);
-  if (!Number.isInteger(doctorId) || doctorId <= 0) {
-    return NextResponse.json({ error: 'Valid doctorId is required' }, { status: 400 });
+    if (!UUID_REGEX.test(doctorId)) {
+      return NextResponse.json({ error: 'Valid doctorId UUID is required' }, { status: 400 });
+    }
+
+    const supabase = createSupabaseAnonClient();
+    const { data: doc } = await supabase
+      .from('doctors')
+      .select('id, is_active')
+      .eq('id', doctorId)
+      .maybeSingle();
+
+    if (!doc || !doc.is_active) {
+      return NextResponse.json({ error: 'Doctor not found or inactive' }, { status: 404 });
+    }
+
+    const slots = await getDoctorAvailableSlots(supabase, doctorId, dateParam);
+    return NextResponse.json({ doctorId, date: dateParam, timezone: 'Africa/Cairo', slots });
+  } catch (err) {
+    return handleApiError(err, 'Unable to check availability');
   }
-
-  const doc = db
-    .prepare('SELECT id, is_active FROM doctors WHERE id = ?')
-    .get(doctorId) as { id: number; is_active: number } | undefined;
-  if (!doc || !doc.is_active) {
-    return NextResponse.json({ error: 'Doctor not found or inactive' }, { status: 404 });
-  }
-
-  const slots = getDoctorAvailableSlots(db, doctorId, dateParam);
-  return NextResponse.json({ doctorId, date: dateParam, timezone: 'Africa/Cairo', slots });
 }

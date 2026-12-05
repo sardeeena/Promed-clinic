@@ -15,7 +15,7 @@ import { AdminModule, NotificationsModule } from '@/components/portal/Notificati
 
 export default function PortalPage() {
   const router = useRouter();
-  const { token, user } = useAuth();
+  const { user, authLoading } = useAuth();
 
   const defaultSection = useMemo<PortalSection>(() => {
     if (!user) return 'dashboard';
@@ -31,15 +31,15 @@ export default function PortalPage() {
   const setSection = (s: PortalSection) => setSelectedSection(s);
 
   useEffect(() => {
-    if (!token || !user || user.role_code === 'patient') {
+    if (!authLoading && (!user || user.role_code === 'patient')) {
       router.replace('/portal/login');
     }
-  }, [token, user, router]);
+  }, [authLoading, user, router]);
 
-  if (!token || !user || user.role_code === 'patient') {
+  if (authLoading || !user || user.role_code === 'patient') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F4F1FA] text-xs font-bold text-[#441A8D]">
-        Redirecting to staff sign-in...
+        {authLoading ? 'Verifying session...' : 'Redirecting to staff sign-in...'}
       </div>
     );
   }

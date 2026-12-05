@@ -1,116 +1,176 @@
-import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, hasAnyPermission, hasPermission } from '@/lib/auth/rbac';
-import {
-  computeDailyCashClosing,
-  computeInvoiceTotals,
-  resolveInvoiceStatus,
-} from '@/lib/domain/finance';
+import { computeInvoiceTotals } from '@/lib/domain/finance';
 import { computeInsurerAndPatientShares, evaluateCoverageEligibility } from '@/lib/domain/insurance';
 import { getCairoTodayIso } from '@/lib/domain/booking';
+import { loadDefaultBranchId } from '@/lib/public-data';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
+
+function toCairoIsoDate(ts: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(ts));
+}
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasAnyPermission(user, ['billing:read', 'billing:reconcile'])) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyPermission(auth.user, ['billing:read', 'billing:reconcile'])) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    const today = getCairoTodayIso();
+
+    const [
+      { data: invoiceRows, error: invErr },
+      { data: expenseRows },
+      { data: categories },
+      { data: closings },
+      { data: doctorRows },
+      { data: apptsWithDoctors },
+      { data: recentPayments },
+      { data: recentRefunds },
+      { data: todayExpRows },
+    ] = await Promise.all([
+      admin
+        .from('invoices')
+        .select(
+          `*,
+           patients!inner(patient_number, full_name),
+           invoice_items(*),
+           payments(*),
+           refunds(*)`
+        )
+        .order('issued_at', { ascending: false })
+        .limit(100),
+      admin
+        .from('expenses')
+        .select('*, financial_categories!inner(name_en, name_ar)')
+        .order('expense_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(100),
+      admin.from('financial_categories').select('*').order('kind').order('code'),
+      admin.from('daily_reconciliations').select('*').order('closing_date', { ascending: false }).limit(30),
+      admin.from('doctors').select('id, display_name_en, display_name_ar').order('display_name_en'),
+      admin.from('appointments').select('id, doctor_id'),
+      admin
+        .from('payments')
+        .select('amount_piastres, payment_method, paid_at')
+        .eq('currency', 'EGP')
+        .gte('paid_at', new Date(Date.now() - 48 * 3600 * 1000).toISOString()),
+      admin
+        .from('refunds')
+        .select('amount_piastres, refund_method, refunded_at')
+        .gte('refunded_at', new Date(Date.now() - 48 * 3600 * 1000).toISOString()),
+      admin
+        .from('expenses')
+        .select('amount_piastres, payment_method')
+        .eq('expense_date', today)
+        .eq('currency', 'EGP'),
+    ]);
+
+    if (invErr) {
+      return jsonNoStore({ error: invErr.message }, { status: 500 });
+    }
+
+    const invoices = (invoiceRows ?? []).map((inv) => {
+      const p = inv.patients as unknown as { patient_number: string; full_name: string };
+      return {
+        ...inv,
+        patient_number: p.patient_number,
+        patient_name: p.full_name,
+        items: (inv.invoice_items as unknown[]) ?? [],
+        payments: (inv.payments as unknown[]) ?? [],
+        refunds: (inv.refunds as unknown[]) ?? [],
+      };
+    });
+
+    const expenses = (expenseRows ?? []).map((ex) => {
+      const fc = ex.financial_categories as unknown as { name_en: string; name_ar: string };
+      return {
+        ...ex,
+        category_en: fc.name_en,
+        category_ar: fc.name_ar,
+      };
+    });
+
+    const apptDocMap = new Map<string, string>();
+    const docApptCount = new Map<string, number>();
+    for (const a of apptsWithDoctors ?? []) {
+      apptDocMap.set(a.id, a.doctor_id);
+      docApptCount.set(a.doctor_id, (docApptCount.get(a.doctor_id) ?? 0) + 1);
+    }
+
+    const docBilled = new Map<string, number>();
+    const docCollected = new Map<string, number>();
+    for (const inv of invoices) {
+      if (!inv.appointment_id || inv.currency !== 'EGP' || inv.status === 'void') continue;
+      const docId = apptDocMap.get(inv.appointment_id);
+      if (!docId) continue;
+      docBilled.set(docId, (docBilled.get(docId) ?? 0) + Number(inv.total_piastres ?? 0));
+      const net = Number(inv.paid_piastres ?? 0) - Number(inv.refunded_piastres ?? 0);
+      docCollected.set(docId, (docCollected.get(docId) ?? 0) + net);
+    }
+
+    const doctorRevenue = (doctorRows ?? []).map((d) => ({
+      id: d.id,
+      display_name_en: d.display_name_en,
+      display_name_ar: d.display_name_ar,
+      appointment_count: docApptCount.get(d.id) ?? 0,
+      billed_piastres: docBilled.get(d.id) ?? 0,
+      collected_piastres: docCollected.get(d.id) ?? 0,
+    }));
+
+    const todayPayments = (recentPayments ?? []).filter((p) => toCairoIsoDate(p.paid_at) === today);
+    const cashCollectedPiastres = todayPayments
+      .filter((p) => p.payment_method === 'cash')
+      .reduce((s, p) => s + Number(p.amount_piastres ?? 0), 0);
+    const cardCollectedPiastres = todayPayments
+      .filter((p) => p.payment_method === 'card')
+      .reduce((s, p) => s + Number(p.amount_piastres ?? 0), 0);
+
+    const cashRefundedPiastres = (recentRefunds ?? [])
+      .filter((r) => r.refund_method === 'cash' && toCairoIsoDate(r.refunded_at) === today)
+      .reduce((s, r) => s + Number(r.amount_piastres ?? 0), 0);
+
+    const cashExpensesPiastres = (todayExpRows ?? [])
+      .filter((ex) => ex.payment_method === 'cash')
+      .reduce((s, ex) => s + Number(ex.amount_piastres ?? 0), 0);
+
+    return jsonNoStore({
+      invoices,
+      expenses,
+      categories: categories ?? [],
+      closings: closings ?? [],
+      doctorRevenue,
+      todaySummary: {
+        date: today,
+        cashCollectedPiastres,
+        cardCollectedPiastres,
+        cashRefundedPiastres,
+        cashExpensesPiastres,
+      },
+    });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load financial records');
   }
-
-  const invoices = db
-    .prepare(
-      `SELECT i.*, p.patient_number, p.full_name as patient_name
-       FROM invoices i
-       JOIN patients p ON p.id = i.patient_id
-       ORDER BY i.issued_at DESC LIMIT 100`
-    )
-    .all() as Array<{ id: number }>;
-
-  const itemsStmt = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ?');
-  const payStmt = db.prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY paid_at DESC');
-  const refStmt = db.prepare('SELECT * FROM refunds WHERE invoice_id = ? ORDER BY refunded_at DESC');
-
-  const enrichedInvoices = invoices.map((inv) => ({
-    ...inv,
-    items: itemsStmt.all(inv.id),
-    payments: payStmt.all(inv.id),
-    refunds: refStmt.all(inv.id),
-  }));
-
-  const expenses = db
-    .prepare(
-      `SELECT e.*, fc.name_en as category_en, fc.name_ar as category_ar
-       FROM expenses e
-       JOIN financial_categories fc ON fc.id = e.category_id
-       ORDER BY e.expense_date DESC, e.id DESC LIMIT 100`
-    )
-    .all();
-
-  const categories = db.prepare('SELECT * FROM financial_categories ORDER BY kind, code').all();
-  const closings = db.prepare('SELECT * FROM daily_cash_closings ORDER BY closing_date DESC LIMIT 30').all();
-
-  const doctorRevenue = db
-    .prepare(
-      `SELECT d.id, d.display_name_en, d.display_name_ar,
-              COUNT(DISTINCT a.id) as appointment_count,
-              COALESCE(SUM(i.total_piastres), 0) as billed_piastres,
-              COALESCE(SUM(i.paid_piastres - i.refunded_piastres), 0) as collected_piastres
-       FROM doctors d
-       LEFT JOIN appointments a ON a.doctor_id = d.id
-       LEFT JOIN invoices i ON i.appointment_id = a.id AND i.currency = 'EGP' AND i.status != 'void'
-       GROUP BY d.id`
-    )
-    .all();
-
-  const today = getCairoTodayIso();
-  const todayCashRow = db
-    .prepare(
-      `SELECT
-         COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_collected,
-         COALESCE(SUM(CASE WHEN payment_method = 'card' THEN amount_piastres ELSE 0 END), 0) as card_collected
-       FROM payments WHERE date(paid_at) = ? AND currency = 'EGP'`
-    )
-    .get(today) as { cash_collected: number; card_collected: number };
-
-  const todayRefundRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(CASE WHEN refund_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_refunded
-       FROM refunds WHERE date(refunded_at) = ?`
-    )
-    .get(today) as { cash_refunded: number };
-
-  const todayExpRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_expenses
-       FROM expenses WHERE expense_date = ? AND currency = 'EGP'`
-    )
-    .get(today) as { cash_expenses: number };
-
-  return NextResponse.json({
-    invoices: enrichedInvoices,
-    expenses,
-    categories,
-    closings,
-    doctorRevenue,
-    todaySummary: {
-      date: today,
-      cashCollectedPiastres: todayCashRow.cash_collected,
-      cardCollectedPiastres: todayCashRow.card_collected,
-      cashRefundedPiastres: todayRefundRow.cash_refunded,
-      cashExpensesPiastres: todayExpRow.cash_expenses,
-    },
-  });
 }
 
 const FinanceActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create_invoice'),
-    patientId: z.number().int().positive(),
-    appointmentId: z.number().int().positive().optional(),
-    encounterId: z.number().int().positive().optional(),
-    patientPolicyId: z.number().int().positive().optional(),
+    patientId: z.string().uuid(),
+    appointmentId: z.string().uuid().optional(),
+    encounterId: z.string().uuid().optional(),
+    patientPolicyId: z.string().uuid().optional(),
     currency: z.enum(['EGP', 'USD', 'EUR', 'GBP']).default('EGP'),
     exchangeRateToEgp: z.number().positive().default(1),
     discountPiastres: z.number().int().min(0).default(0),
@@ -119,7 +179,7 @@ const FinanceActionSchema = z.discriminatedUnion('action', [
     items: z
       .array(
         z.object({
-          serviceId: z.number().int().positive().optional(),
+          serviceId: z.string().uuid().optional(),
           itemType: z.enum(['consultation', 'service', 'laboratory', 'medication', 'other']),
           description: z.string().min(2).max(200),
           quantity: z.number().int().positive(),
@@ -130,7 +190,7 @@ const FinanceActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('record_payment'),
-    invoiceId: z.number().int().positive(),
+    invoiceId: z.string().uuid(),
     payerType: z.enum(['patient', 'insurer', 'tpa']).default('patient'),
     paymentMethod: z.enum(['cash', 'card', 'bank_transfer', 'insurer_settlement']),
     amountPiastres: z.number().int().positive(),
@@ -138,15 +198,15 @@ const FinanceActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('record_refund'),
-    invoiceId: z.number().int().positive(),
-    paymentId: z.number().int().positive().optional(),
+    invoiceId: z.string().uuid(),
+    paymentId: z.string().uuid().optional(),
     amountPiastres: z.number().int().positive(),
     refundMethod: z.enum(['cash', 'card_reversal', 'bank_transfer']),
     reason: z.string().min(3).max(300),
   }),
   z.object({
     action: z.literal('record_expense'),
-    categoryId: z.number().int().positive(),
+    categoryId: z.string().uuid(),
     vendorName: z.string().min(2).max(160),
     description: z.string().min(2).max(300),
     amountPiastres: z.number().int().positive(),
@@ -163,348 +223,277 @@ const FinanceActionSchema = z.discriminatedUnion('action', [
 ]);
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
 
-  const parsed = FinanceActionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid financial payload', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const p = parsed.data;
-
-  if (p.action === 'create_invoice') {
-    if (!hasPermission(user, 'billing:write')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-    if (p.discountPiastres > 0 && !hasPermission(user, 'billing:refund')) {
-      return NextResponse.json(
-        { error: 'Discount authorization requires Clinic Manager, Accountant, or Super Admin role.' },
-        { status: 403 }
-      );
+    const parsed = FinanceActionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid financial payload', issues: parsed.error.issues }, { status: 400 });
     }
 
-    try {
-      const inv = withTransaction(db, () => {
-        const totals = computeInvoiceTotals(p.items, p.discountPiastres, p.taxPiastres);
-        let insurerPortionPiastres = 0;
-        let patientPortionPiastres = totals.totalPiastres;
+    const p = parsed.data;
+    const admin = getSupabaseAdminClient();
 
-        if (p.patientPolicyId) {
-          const policy = db
-            .prepare(
-              `SELECT pp.*, ip.approval_status, ip.billing_mode,
-                      (SELECT is_eligible FROM eligibility_checks ec WHERE ec.patient_policy_id = pp.id ORDER BY ec.id DESC LIMIT 1) as latest_eligible,
-                      (SELECT requires_preauth FROM insurance_plans ipl WHERE ipl.id = pp.plan_id) as requires_preauth,
-                      (SELECT status FROM authorisations au WHERE au.patient_policy_id = pp.id ORDER BY au.id DESC LIMIT 1) as latest_auth_status
-               FROM patient_policies pp
-               JOIN insurance_providers ip ON ip.id = pp.provider_id
-               WHERE pp.id = ? AND pp.patient_id = ?`
-            )
-            .get(p.patientPolicyId, p.patientId) as
-            | {
-                patient_share_pct: number;
-                deductible_piastres: number;
-                coverage_limit_piastres: number | null;
-                card_attachment_id: number | null;
-                approval_status: 'pending_approval' | 'approved' | 'suspended' | 'expired';
-                billing_mode: 'direct_billing' | 'reimbursement' | 'both';
-                latest_eligible: number | null;
-                requires_preauth: number | null;
-                latest_auth_status: 'pending' | 'approved' | 'partially_approved' | 'rejected' | 'expired' | null;
-              }
-            | undefined;
+    if (p.action === 'create_invoice') {
+      if (!hasPermission(auth.user, 'billing:write')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      if (p.discountPiastres > 0 && !hasPermission(auth.user, 'billing:refund')) {
+        return jsonNoStore(
+          { error: 'Discount authorization requires Clinic Manager, Accountant, or Super Admin role.' },
+          { status: 403 }
+        );
+      }
 
-          if (policy) {
-            const evalResult = evaluateCoverageEligibility({
-              hasCardUpload: Boolean(policy.card_attachment_id),
-              providerApprovalStatus: policy.approval_status,
-              billingMode: policy.billing_mode,
-              latestEligibilityIsEligible: policy.latest_eligible === 1 ? true : policy.latest_eligible === 0 ? false : null,
-              requiresPreauth: policy.requires_preauth === 1,
-              authorisationStatus: policy.latest_auth_status,
-            });
-            const shares = computeInsurerAndPatientShares({
-              totalPiastres: totals.totalPiastres,
-              patientSharePct: policy.patient_share_pct,
-              deductiblePiastres: policy.deductible_piastres,
-              coverageLimitPiastres: policy.coverage_limit_piastres,
-              isCoveredForDirectBilling: evalResult.coveredForDirectBilling,
-            });
-            insurerPortionPiastres = shares.insurerPortionPiastres;
-            patientPortionPiastres = shares.patientPortionPiastres;
-          }
-        }
+      const totals = computeInvoiceTotals(p.items, p.discountPiastres, p.taxPiastres);
+      let insurerPortionPiastres = 0;
 
-        const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-        const seq = (db.prepare('SELECT COUNT(*) as cnt FROM invoices').get() as { cnt: number }).cnt + 1;
-        const invoiceNumber = `INV-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}`;
-        const status = totals.totalPiastres === 0 ? 'paid' : 'issued';
-
-        const res = db
-          .prepare(
-            `INSERT INTO invoices (invoice_number, branch_id, patient_id, appointment_id, encounter_id, patient_policy_id, currency, exchange_rate_to_egp, subtotal_piastres, discount_piastres, discount_authorized_by, discount_reason, tax_piastres, total_piastres, insurer_portion_piastres, patient_portion_piastres, status, issued_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      if (p.patientPolicyId) {
+        const { data: policy } = await admin
+          .from('patient_insurance_policies')
+          .select(
+            `*,
+             insurance_providers!inner(approval_status, billing_mode),
+             insurance_plans(requires_preauth)`
           )
-          .run(
-            invoiceNumber,
-            branch.id,
-            p.patientId,
-            p.appointmentId ?? null,
-            p.encounterId ?? null,
-            p.patientPolicyId ?? null,
-            p.currency,
-            p.exchangeRateToEgp,
-            totals.subtotalPiastres,
-            totals.discountPiastres,
-            p.discountPiastres > 0 ? user.id : null,
-            p.discountReason ?? null,
-            totals.taxPiastres,
-            totals.totalPiastres,
-            insurerPortionPiastres,
-            patientPortionPiastres,
-            status,
-            user.id
-          );
+          .eq('id', p.patientPolicyId)
+          .eq('patient_id', p.patientId)
+          .maybeSingle();
 
-        const invoiceId = Number(res.lastInsertRowid);
-        for (const item of p.items) {
-          db.prepare(
-            `INSERT INTO invoice_items (invoice_id, service_id, item_type, description, quantity, unit_price_piastres, line_total_piastres)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
-          ).run(
-            invoiceId,
-            item.serviceId ?? null,
-            item.itemType,
-            item.description.trim(),
-            item.quantity,
-            item.unitPricePiastres,
-            item.quantity * item.unitPricePiastres
-          );
+        if (policy) {
+          const [{ data: latestElig }, { data: latestAuth }] = await Promise.all([
+            admin
+              .from('eligibility_checks')
+              .select('is_eligible')
+              .eq('patient_policy_id', policy.id)
+              .order('verification_date', { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+            admin
+              .from('authorizations')
+              .select('status')
+              .eq('patient_policy_id', policy.id)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+          ]);
+
+          const provider = policy.insurance_providers as unknown as {
+            approval_status: 'pending_approval' | 'approved' | 'suspended' | 'expired';
+            billing_mode: 'direct_billing' | 'reimbursement' | 'both';
+          };
+          const plan = policy.insurance_plans as unknown as { requires_preauth?: boolean } | null;
+
+          const evalResult = evaluateCoverageEligibility({
+            hasCardUpload: Boolean(policy.card_attachment_id),
+            providerApprovalStatus: provider.approval_status,
+            billingMode: provider.billing_mode,
+            latestEligibilityIsEligible: latestElig ? Boolean(latestElig.is_eligible) : null,
+            requiresPreauth: Boolean(plan?.requires_preauth),
+            authorisationStatus: (latestAuth?.status as
+              | 'pending'
+              | 'approved'
+              | 'partially_approved'
+              | 'rejected'
+              | 'expired'
+              | undefined) ?? null,
+          });
+          const shares = computeInsurerAndPatientShares({
+            totalPiastres: totals.totalPiastres,
+            patientSharePct: policy.patient_share_pct,
+            deductiblePiastres: Number(policy.deductible_piastres ?? 0),
+            coverageLimitPiastres: policy.coverage_limit_piastres !== null ? Number(policy.coverage_limit_piastres) : null,
+            isCoveredForDirectBilling: evalResult.coveredForDirectBilling,
+          });
+          insurerPortionPiastres = shares.insurerPortionPiastres;
         }
+      }
 
-        recordAuditLog(db, {
-          user,
-          action: 'INVOICE_CREATED',
-          entityType: 'invoice',
-          entityId: invoiceId,
-          summary: `Issued ${invoiceNumber} total=${totals.totalPiastres} minor units (${p.currency})`,
-        });
-        return { invoiceId, invoiceNumber };
+      const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+      const { data: invRpc, error: invErr } = await admin.rpc('create_invoice_atomic', {
+        p_branch_id: branchId,
+        p_patient_id: p.patientId,
+        p_appointment_id: p.appointmentId ?? null,
+        p_currency: p.currency,
+        p_discount_piastres: totals.discountPiastres,
+        p_tax_piastres: totals.taxPiastres,
+        p_insurance_portion_piastres: insurerPortionPiastres,
+        p_items: p.items.map((it) => ({
+          serviceId: it.serviceId ?? '',
+          itemType: it.itemType,
+          description: it.description.trim(),
+          quantity: it.quantity,
+          unitPricePiastres: it.unitPricePiastres,
+        })),
+        p_issued_by: auth.user.id,
       });
-      return NextResponse.json(inv, { status: 201 });
-    } catch (err) {
-      return NextResponse.json({ error: err instanceof Error ? err.message : 'Invoice failed' }, { status: 400 });
+
+      if (invErr || !invRpc) {
+        return jsonNoStore({ error: invErr?.message || 'Unable to issue invoice' }, { status: 400 });
+      }
+
+      const resInv = invRpc as { invoiceId: string; invoiceNumber: string };
+      if (p.patientPolicyId || p.encounterId || p.discountReason || p.exchangeRateToEgp !== 1 || totals.totalPiastres === 0) {
+        await admin
+          .from('invoices')
+          .update({
+            patient_policy_id: p.patientPolicyId ?? null,
+            encounter_id: p.encounterId ?? null,
+            discount_reason: p.discountReason ?? null,
+            exchange_rate_to_egp: p.exchangeRateToEgp,
+            status: totals.totalPiastres === 0 ? 'paid' : 'issued',
+          })
+          .eq('id', resInv.invoiceId);
+      }
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'INVOICE_CREATED',
+        entityType: 'invoice',
+        entityId: resInv.invoiceId,
+        summary: `Issued ${resInv.invoiceNumber} total=${totals.totalPiastres} minor units (${p.currency})`,
+      });
+
+      return jsonNoStore(resInv, { status: 201 });
     }
-  }
 
-  if (p.action === 'record_payment') {
-    if (!hasPermission(user, 'billing:write')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-    const res = withTransaction(db, () => {
-      const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(p.invoiceId) as
-        | {
-            id: number;
-            invoice_number: string;
-            currency: string;
-            total_piastres: number;
-            paid_piastres: number;
-            refunded_piastres: number;
-            status: string;
-          }
-        | undefined;
-      if (!inv) return { status: 404 as const, error: 'Invoice not found' };
-      if (inv.status === 'void') return { status: 400 as const, error: 'Cannot pay a void invoice' };
+    if (p.action === 'record_payment') {
+      if (!hasPermission(auth.user, 'billing:write')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { data: payRpc, error: payErr } = await admin.rpc('record_payment_atomic', {
+        p_invoice_id: p.invoiceId,
+        p_payer_type: p.payerType,
+        p_payment_method: p.paymentMethod,
+        p_amount_piastres: p.amountPiastres,
+        p_reference_note: p.referenceNote ?? null,
+        p_received_by: auth.user.id,
+      });
 
-      const receiptNumber = `RCP-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      db.prepare(
-        `INSERT INTO payments (receipt_number, invoice_id, payer_type, payment_method, amount_piastres, currency, reference_note, received_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        receiptNumber,
-        inv.id,
-        p.payerType,
-        p.paymentMethod,
-        p.amountPiastres,
-        inv.currency,
-        p.referenceNote ?? null,
-        user.id
-      );
+      if (payErr || !payRpc) {
+        return jsonNoStore({ error: payErr?.message || 'Unable to record payment' }, { status: 400 });
+      }
 
-      const newPaid = inv.paid_piastres + p.amountPiastres;
-      const nextStatus = resolveInvoiceStatus(inv.total_piastres, newPaid, inv.refunded_piastres);
-      db.prepare(`UPDATE invoices SET paid_piastres = ?, status = ?, updated_at = datetime('now') WHERE id = ?`).run(
-        newPaid,
-        nextStatus,
-        inv.id
-      );
-
-      recordAuditLog(db, {
-        user,
+      const result = payRpc as { paymentId: string; receiptNumber: string; invoiceStatus: string };
+      await recordAuditLog({
+        user: auth.user,
         action: 'PAYMENT_RECORDED',
         entityType: 'invoice',
-        entityId: inv.id,
-        summary: `Receipt ${receiptNumber}: +${p.amountPiastres} (${p.paymentMethod}) on ${inv.invoice_number}`,
+        entityId: p.invoiceId,
+        summary: `Receipt ${result.receiptNumber}: +${p.amountPiastres} (${p.paymentMethod})`,
       });
-      return { status: 201 as const, receiptNumber, invoiceStatus: nextStatus };
-    });
-
-    if ('error' in res) return NextResponse.json({ error: res.error }, { status: res.status });
-    return NextResponse.json(res, { status: 201 });
-  }
-
-  if (p.action === 'record_refund') {
-    if (!hasPermission(user, 'billing:refund')) {
-      return NextResponse.json({ error: 'Forbidden: refund authorization required' }, { status: 403 });
+      return jsonNoStore(result, { status: 201 });
     }
-    const res = withTransaction(db, () => {
-      const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(p.invoiceId) as
-        | {
-            id: number;
-            invoice_number: string;
-            total_piastres: number;
-            paid_piastres: number;
-            refunded_piastres: number;
-          }
-        | undefined;
-      if (!inv) return { status: 404 as const, error: 'Invoice not found' };
-      const netPaid = inv.paid_piastres - inv.refunded_piastres;
-      if (p.amountPiastres > netPaid) {
-        return { status: 400 as const, error: 'Refund exceeds net paid amount on invoice' };
-      }
-      const refundNumber = `RFD-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      db.prepare(
-        `INSERT INTO refunds (refund_number, invoice_id, payment_id, amount_piastres, refund_method, reason, authorized_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        refundNumber,
-        inv.id,
-        p.paymentId ?? null,
-        p.amountPiastres,
-        p.refundMethod,
-        p.reason.trim(),
-        user.id
-      );
-      const newRefunded = inv.refunded_piastres + p.amountPiastres;
-      const nextStatus = resolveInvoiceStatus(inv.total_piastres, inv.paid_piastres, newRefunded);
-      db.prepare(
-        `UPDATE invoices SET refunded_piastres = ?, status = ?, updated_at = datetime('now') WHERE id = ?`
-      ).run(newRefunded, nextStatus, inv.id);
 
-      recordAuditLog(db, {
-        user,
+    if (p.action === 'record_refund') {
+      if (!hasPermission(auth.user, 'billing:refund')) {
+        return jsonNoStore({ error: 'Forbidden: refund authorization required' }, { status: 403 });
+      }
+      const { data: rfdRpc, error: rfdErr } = await admin.rpc('record_refund_atomic', {
+        p_invoice_id: p.invoiceId,
+        p_amount_piastres: p.amountPiastres,
+        p_refund_method: p.refundMethod,
+        p_reason: p.reason.trim(),
+        p_approved_by: auth.user.id,
+        p_processed_by: auth.user.id,
+      });
+
+      if (rfdErr || !rfdRpc) {
+        return jsonNoStore({ error: rfdErr?.message || 'Unable to record refund' }, { status: 400 });
+      }
+
+      const result = rfdRpc as { refundId: string; refundNumber: string; invoiceStatus: string };
+      await recordAuditLog({
+        user: auth.user,
         action: 'REFUND_ISSUED',
         entityType: 'invoice',
-        entityId: inv.id,
-        summary: `Refund ${refundNumber}: -${p.amountPiastres} (${p.reason}) on ${inv.invoice_number}`,
+        entityId: p.invoiceId,
+        summary: `Refund ${result.refundNumber}: -${p.amountPiastres} (${p.reason})`,
       });
-      return { status: 201 as const, refundNumber };
-    });
-
-    if ('error' in res) return NextResponse.json({ error: res.error }, { status: res.status });
-    return NextResponse.json(res, { status: 201 });
-  }
-
-  if (p.action === 'record_expense') {
-    if (!hasPermission(user, 'expenses:write')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return jsonNoStore(result, { status: 201 });
     }
-    const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-    const res = db
-      .prepare(
-        `INSERT INTO expenses (branch_id, category_id, vendor_name, description, amount_piastres, currency, payment_method, expense_date, recorded_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        branch.id,
-        p.categoryId,
-        p.vendorName.trim(),
-        p.description.trim(),
-        p.amountPiastres,
-        p.currency,
-        p.paymentMethod,
-        p.expenseDate,
-        user.id
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'EXPENSE_RECORDED',
-      entityType: 'expense',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Expense ${p.amountPiastres} ${p.currency} to ${p.vendorName}`,
-    });
-    return NextResponse.json({ expenseId: Number(res.lastInsertRowid) }, { status: 201 });
-  }
 
-  if (!hasPermission(user, 'billing:reconcile')) {
-    return NextResponse.json({ error: 'Forbidden: financial reconciliation permission required' }, { status: 403 });
-  }
+    if (p.action === 'record_expense') {
+      if (!hasPermission(auth.user, 'expenses:write')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+      const { data: exp, error: expErr } = await admin
+        .from('expenses')
+        .insert({
+          branch_id: branchId,
+          category_id: p.categoryId,
+          vendor_name: p.vendorName.trim(),
+          description: p.description.trim(),
+          amount_piastres: p.amountPiastres,
+          currency: p.currency,
+          payment_method: p.paymentMethod,
+          expense_date: p.expenseDate,
+          recorded_by: auth.user.id,
+        })
+        .select('id')
+        .single();
 
-  try {
-    const closing = withTransaction(db, () => {
-      const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-      const payRow = db
-        .prepare(
-          `SELECT
-             COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_collected,
-             COALESCE(SUM(CASE WHEN payment_method = 'card' THEN amount_piastres ELSE 0 END), 0) as card_collected
-           FROM payments WHERE date(paid_at) = ? AND currency = 'EGP'`
-        )
-        .get(p.closingDate) as { cash_collected: number; card_collected: number };
-      const refRow = db
-        .prepare(
-          `SELECT COALESCE(SUM(CASE WHEN refund_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_refunded
-           FROM refunds WHERE date(refunded_at) = ?`
-        )
-        .get(p.closingDate) as { cash_refunded: number };
-      const expRow = db
-        .prepare(
-          `SELECT COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN amount_piastres ELSE 0 END), 0) as cash_expenses
-           FROM expenses WHERE expense_date = ? AND currency = 'EGP'`
-        )
-        .get(p.closingDate) as { cash_expenses: number };
+      if (expErr || !exp) {
+        return jsonNoStore({ error: expErr?.message || 'Unable to record expense' }, { status: 400 });
+      }
 
-      const calc = computeDailyCashClosing({
-        cashCollectedPiastres: payRow.cash_collected,
-        cardCollectedPiastres: payRow.card_collected,
-        cashRefundedPiastres: refRow.cash_refunded,
-        cashExpensesPiastres: expRow.cash_expenses,
-        actualCountedCashPiastres: p.actualCountedCashPiastres,
+      await admin.from('financial_transactions').insert({
+        branch_id: branchId,
+        tx_type: 'expense',
+        direction: 'outflow',
+        payment_method: p.paymentMethod,
+        amount_piastres: p.amountPiastres,
+        currency: p.currency,
+        expense_id: exp.id,
+        recorded_by: auth.user.id,
       });
 
-      db.prepare(
-        `INSERT INTO daily_cash_closings (branch_id, closing_date, cash_collected_piastres, card_collected_piastres, cash_refunded_piastres, cash_expenses_piastres, expected_cash_drawer_piastres, actual_counted_cash_piastres, variance_piastres, notes, closed_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        branch.id,
-        p.closingDate,
-        calc.cashCollectedPiastres,
-        calc.cardCollectedPiastres,
-        calc.cashRefundedPiastres,
-        calc.cashExpensesPiastres,
-        calc.expectedCashDrawerPiastres,
-        calc.actualCountedCashPiastres,
-        calc.variancePiastres,
-        p.notes ?? null,
-        user.id
-      );
-
-      recordAuditLog(db, {
-        user,
-        action: 'DAILY_CASH_CLOSED',
-        entityType: 'daily_cash_closing',
-        entityId: p.closingDate,
-        summary: `Closed cash drawer for ${p.closingDate}: variance=${calc.variancePiastres} piastres`,
+      await recordAuditLog({
+        user: auth.user,
+        action: 'EXPENSE_RECORDED',
+        entityType: 'expense',
+        entityId: exp.id,
+        summary: `Expense ${p.amountPiastres} ${p.currency} to ${p.vendorName}`,
       });
-      return calc;
+      return jsonNoStore({ expenseId: exp.id }, { status: 201 });
+    }
+
+    if (!hasPermission(auth.user, 'billing:reconcile')) {
+      return jsonNoStore({ error: 'Forbidden: financial reconciliation permission required' }, { status: 403 });
+    }
+
+    const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+    const { data: closeRpc, error: closeErr } = await admin.rpc('close_daily_cash_atomic', {
+      p_branch_id: branchId,
+      p_reconciliation_date: p.closingDate,
+      p_counted_cash_piastres: p.actualCountedCashPiastres,
+      p_notes: p.notes ?? null,
+      p_closed_by: auth.user.id,
     });
-    return NextResponse.json({ closing }, { status: 201 });
+
+    if (closeErr || !closeRpc) {
+      return jsonNoStore({ error: closeErr?.message || 'Daily closing failed' }, { status: 409 });
+    }
+
+    const closing = closeRpc as {
+      reconciliationId: string;
+      expectedCashPiastres: number;
+      countedCashPiastres: number;
+      variancePiastres: number;
+    };
+
+    await recordAuditLog({
+      user: auth.user,
+      action: 'DAILY_CASH_CLOSED',
+      entityType: 'daily_reconciliation',
+      entityId: closing.reconciliationId,
+      summary: `Closed cash drawer for ${p.closingDate}: variance=${closing.variancePiastres} piastres`,
+    });
+
+    return jsonNoStore({ closing }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Daily closing already exists or failed' },
-      { status: 409 }
-    );
+    return handleApiError(err, 'Unable to process financial request');
   }
 }

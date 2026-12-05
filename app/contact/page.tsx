@@ -3,7 +3,7 @@ import { ContactView } from '@/components/public/SecondaryPages';
 
 export const dynamic = 'force-dynamic';
 
-export default function ContactPage() {
-  const data = loadPublicClinicBundle();
+export default async function ContactPage() {
+  const data = await loadPublicClinicBundle();
   return <ContactView data={data} />;
 }

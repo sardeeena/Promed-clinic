@@ -3,7 +3,7 @@ import { SpecialtiesView } from '@/components/public/SpecialtiesView';
 
 export const dynamic = 'force-dynamic';
 
-export default function SpecialtiesPage() {
-  const data = loadPublicClinicBundle();
+export default async function SpecialtiesPage() {
+  const data = await loadPublicClinicBundle();
   return <SpecialtiesView data={data} />;
 }

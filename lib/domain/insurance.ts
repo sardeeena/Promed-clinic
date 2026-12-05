@@ -1,31 +1,25 @@
 export const CLAIM_STATUSES = [
   'draft',
-  'awaiting_verification',
-  'awaiting_authorisation',
   'ready_for_submission',
   'submitted',
-  'pending',
+  'under_review',
   'partially_approved',
   'approved',
   'rejected',
   'paid',
-  'closed',
 ] as const;
 
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
 
 export const VALID_CLAIM_TRANSITIONS: Record<ClaimStatus, ClaimStatus[]> = {
-  draft: ['awaiting_verification', 'awaiting_authorisation', 'ready_for_submission'],
-  awaiting_verification: ['awaiting_authorisation', 'ready_for_submission', 'rejected'],
-  awaiting_authorisation: ['ready_for_submission', 'rejected'],
-  ready_for_submission: ['submitted', 'awaiting_authorisation'],
-  submitted: ['pending', 'partially_approved', 'approved', 'rejected'],
-  pending: ['partially_approved', 'approved', 'rejected'],
-  partially_approved: ['paid', 'closed', 'submitted'],
-  approved: ['paid', 'closed'],
-  rejected: ['draft', 'awaiting_authorisation', 'submitted', 'closed'],
-  paid: ['closed'],
-  closed: [],
+  draft: ['ready_for_submission', 'rejected'],
+  ready_for_submission: ['submitted', 'draft'],
+  submitted: ['under_review', 'partially_approved', 'approved', 'rejected'],
+  under_review: ['partially_approved', 'approved', 'rejected'],
+  partially_approved: ['paid', 'submitted'],
+  approved: ['paid'],
+  rejected: ['draft', 'ready_for_submission', 'submitted'],
+  paid: [],
 };
 
 export function canTransitionClaimStatus(from: ClaimStatus, to: ClaimStatus): boolean {
@@ -38,7 +32,7 @@ export function canTransitionClaimStatus(from: ClaimStatus, to: ClaimStatus): bo
  * An uploaded insurance card is NEVER proof of coverage.
  * Coverage requires BOTH:
  * 1. An approved insurer contract (for direct billing) OR verified eligibility record
- * 2. A positive eligibility check where is_eligible === 1
+ * 2. A positive eligibility check where is_eligible === true
  */
 export function evaluateCoverageEligibility(input: {
   hasCardUpload: boolean;

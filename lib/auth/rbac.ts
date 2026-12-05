@@ -1,6 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite';
 import type { NextRequest } from 'next/server';
-import { verifySessionToken } from './crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 
 export type RoleCode =
   | 'super_admin'
@@ -197,73 +198,124 @@ export const ROLE_PERMISSIONS_MAP: Record<RoleCode, PermissionCode[]> = {
 };
 
 export interface AuthenticatedUser {
-  id: number;
+  id: string;
   email: string;
   full_name_en: string;
   full_name_ar: string;
   role_code: RoleCode;
-  branch_id: number | null;
-  doctor_id: number | null;
-  patient_id: number | null;
+  branch_id: string | null;
+  doctor_id: string | null;
+  patient_id: string | null;
+  mfa_enforced: boolean;
+  mfa_verified: boolean;
+  aal: 'aal1' | 'aal2';
   permissions: Set<PermissionCode>;
 }
 
-export function loadAuthenticatedUser(db: DatabaseSync, userId: number): AuthenticatedUser | null {
-  const row = db
-    .prepare(
-      `SELECT u.id, u.email, u.full_name_en, u.full_name_ar, u.branch_id, u.is_active, r.code as role_code
-       FROM users u
-       JOIN roles r ON r.id = u.role_id
-       WHERE u.id = ?`
-    )
-    .get(userId) as
-    | {
-        id: number;
-        email: string;
-        full_name_en: string;
-        full_name_ar: string;
-        branch_id: number | null;
-        is_active: number;
-        role_code: RoleCode;
-      }
-    | undefined;
+export async function loadAuthenticatedUserById(
+  userId: string,
+  options?: { aal?: 'aal1' | 'aal2'; mfaVerified?: boolean }
+): Promise<AuthenticatedUser | null> {
+  const admin = getSupabaseAdminClient();
+  const { data: profile, error: profErr } = await admin
+    .from('profiles')
+    .select('id, branch_id, email, full_name_en, full_name_ar, is_active, mfa_enforced')
+    .eq('id', userId)
+    .maybeSingle();
 
-  if (!row || !row.is_active) return null;
+  if (profErr || !profile || !profile.is_active) {
+    return null;
+  }
 
-  const permRows = db
-    .prepare(
-      `SELECT p.code
-       FROM permissions p
-       JOIN role_permissions rp ON rp.permission_id = p.id
-       JOIN roles r ON r.id = rp.role_id
-       WHERE r.code = ?`
-    )
-    .all(row.role_code) as Array<{ code: PermissionCode }>;
+  const { data: userRole } = await admin
+    .from('user_roles')
+    .select('role_id, branch_id, roles!inner(code)')
+    .eq('profile_id', userId)
+    .eq('is_primary', true)
+    .maybeSingle();
 
-  const doc = db.prepare('SELECT id FROM doctors WHERE user_id = ?').get(row.id) as { id: number } | undefined;
-  const pat = db.prepare('SELECT id FROM patients WHERE user_id = ?').get(row.id) as { id: number } | undefined;
+  const roleCode = ((userRole?.roles as unknown as { code?: RoleCode } | null)?.code) ?? 'patient';
+  const branchId = userRole?.branch_id ?? profile.branch_id ?? null;
+
+  let permCodes: PermissionCode[] = ROLE_PERMISSIONS_MAP[roleCode] ?? [];
+  if (userRole?.role_id) {
+    const { data: rpRows } = await admin
+      .from('role_permissions')
+      .select('permissions!inner(code)')
+      .eq('role_id', userRole.role_id);
+    if (rpRows && rpRows.length > 0) {
+      permCodes = rpRows
+        .map((r) => (r.permissions as unknown as { code?: PermissionCode } | null)?.code)
+        .filter((c): c is PermissionCode => Boolean(c));
+    }
+  }
+
+  const [{ data: doc }, { data: pat }] = await Promise.all([
+    admin.from('doctors').select('id').eq('profile_id', userId).eq('is_active', true).maybeSingle(),
+    admin.from('patients').select('id').eq('profile_id', userId).is('archived_at', null).maybeSingle(),
+  ]);
+
+  const aal = options?.aal ?? 'aal1';
+  const mfaVerified = options?.mfaVerified ?? aal === 'aal2';
 
   return {
-    id: row.id,
-    email: row.email,
-    full_name_en: row.full_name_en,
-    full_name_ar: row.full_name_ar,
-    role_code: row.role_code,
-    branch_id: row.branch_id,
+    id: profile.id,
+    email: profile.email,
+    full_name_en: profile.full_name_en,
+    full_name_ar: profile.full_name_ar,
+    role_code: roleCode,
+    branch_id: branchId,
     doctor_id: doc?.id ?? null,
     patient_id: pat?.id ?? null,
-    permissions: new Set(permRows.map((p) => p.code)),
+    mfa_enforced: Boolean(profile.mfa_enforced),
+    mfa_verified: mfaVerified,
+    aal,
+    permissions: new Set(permCodes),
   };
 }
 
-export function authenticateRequest(db: DatabaseSync, req: NextRequest): AuthenticatedUser | null {
-  const authHeader = req.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
-  if (!token) return null;
-  const payload = verifySessionToken(token);
-  if (!payload) return null;
-  return loadAuthenticatedUser(db, payload.uid);
+export async function authenticateRequest(
+  req?: NextRequest,
+  options?: { allowPartialMfa?: boolean }
+): Promise<{ user: AuthenticatedUser; supabase: SupabaseClient } | null> {
+  const supabase = await createSupabaseServerClient();
+  const bearerHeader = req?.headers.get('authorization');
+  const bearerToken = bearerHeader?.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : null;
+
+  const userRes = bearerToken
+    ? await supabase.auth.getUser(bearerToken)
+    : await supabase.auth.getUser();
+
+  const authUser = userRes.data.user;
+  if (userRes.error || !authUser) {
+    return null;
+  }
+
+  // Check MFA assurance level from Supabase Auth
+  const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  const currentAal = aalData?.currentLevel === 'aal2' ? 'aal2' : 'aal1';
+  const nextAal = aalData?.nextLevel === 'aal2' ? 'aal2' : currentAal;
+
+  const user = await loadAuthenticatedUserById(authUser.id, {
+    aal: currentAal,
+    mfaVerified: currentAal === 'aal2',
+  });
+
+  if (!user) return null;
+
+  // Enforce verified AAL2 when user has enrolled a TOTP factor and session is only AAL1
+  if (!options?.allowPartialMfa && nextAal === 'aal2' && currentAal !== 'aal2') {
+    return null;
+  }
+
+  return { user, supabase };
+}
+
+export async function requireAuthenticatedUser(
+  req?: NextRequest,
+  options?: { allowPartialMfa?: boolean }
+): Promise<{ user: AuthenticatedUser; supabase: SupabaseClient } | null> {
+  return authenticateRequest(req, options);
 }
 
 export function hasPermission(user: AuthenticatedUser | null, perm: PermissionCode): boolean {
@@ -276,41 +328,74 @@ export function hasAnyPermission(user: AuthenticatedUser | null, perms: Permissi
   return perms.some((p) => hasPermission(user, p));
 }
 
-export function canDoctorAccessPatient(db: DatabaseSync, user: AuthenticatedUser, patientId: number): boolean {
+export async function canDoctorAccessPatient(
+  supabase: SupabaseClient,
+  user: AuthenticatedUser,
+  patientId: string
+): Promise<boolean> {
   if (user.role_code === 'super_admin') return true;
   if (user.role_code !== 'doctor') return hasPermission(user, 'emr:read');
   if (!user.doctor_id) return false;
 
-  const match = db
-    .prepare(
-      `SELECT 1 as ok FROM appointments WHERE patient_id = ? AND doctor_id = ?
-       UNION
-       SELECT 1 as ok FROM encounters WHERE patient_id = ? AND doctor_id = ?
-       LIMIT 1`
-    )
-    .get(patientId, user.doctor_id, patientId, user.doctor_id);
-  return Boolean(match);
+  const [{ data: appts }, { data: encs }, { data: labs }, { data: rxs }] = await Promise.all([
+    supabase
+      .from('appointments')
+      .select('id')
+      .eq('doctor_id', user.doctor_id)
+      .eq('patient_id', patientId)
+      .limit(1),
+    supabase
+      .from('clinical_encounters')
+      .select('id')
+      .eq('doctor_id', user.doctor_id)
+      .eq('patient_id', patientId)
+      .limit(1),
+    supabase
+      .from('laboratory_orders')
+      .select('id')
+      .eq('doctor_id', user.doctor_id)
+      .eq('patient_id', patientId)
+      .limit(1),
+    supabase
+      .from('prescriptions')
+      .select('id')
+      .eq('doctor_id', user.doctor_id)
+      .eq('patient_id', patientId)
+      .limit(1),
+  ]);
+
+  return Boolean(
+    (appts && appts.length > 0) ||
+      (encs && encs.length > 0) ||
+      (labs && labs.length > 0) ||
+      (rxs && rxs.length > 0)
+  );
 }
 
-export function canAccessPatientAttachment(
-  db: DatabaseSync,
+export async function canAccessPatientAttachment(
+  supabase: SupabaseClient,
   user: AuthenticatedUser,
-  patientId: number,
+  patientId: string,
   category: string
-): boolean {
+): Promise<boolean> {
   if (user.role_code === 'super_admin') return true;
   if (user.role_code === 'patient') {
     return user.patient_id === patientId;
   }
   if (user.role_code === 'doctor') {
-    return canDoctorAccessPatient(db, user, patientId);
+    return hasPermission(user, 'attachments:read') && (await canDoctorAccessPatient(supabase, user, patientId));
   }
   if (user.role_code === 'insurance_coordinator') {
-    return hasPermission(user, 'attachments:read');
+    return (
+      hasPermission(user, 'attachments:read') &&
+      ['insurance_card', 'passport_id', 'gop_document'].includes(category)
+    );
   }
   if (user.role_code === 'clinic_manager') {
-    // Clinic manager operational oversight excludes raw clinical imaging unless needed; allow non-clinical or general operational docs
-    return hasPermission(user, 'attachments:read') && category !== 'clinical_report';
+    return (
+      hasPermission(user, 'attachments:read') &&
+      ['insurance_card', 'passport_id', 'gop_document', 'other'].includes(category)
+    );
   }
   return false;
 }

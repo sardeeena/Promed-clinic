@@ -9,6 +9,6 @@ export default async function ArticlesPage({
   searchParams: Promise<{ slug?: string }>;
 }) {
   const sp = await searchParams;
-  const data = loadPublicClinicBundle();
+  const data = await loadPublicClinicBundle();
   return <ArticlesView data={data} selectedSlug={sp.slug} />;
 }

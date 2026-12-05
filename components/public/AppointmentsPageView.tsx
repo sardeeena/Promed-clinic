@@ -13,8 +13,8 @@ export function AppointmentsPageView({
   initialDoctorId,
 }: {
   data: PublicClinicBundle;
-  initialSpecialtyId?: number;
-  initialDoctorId?: number;
+  initialSpecialtyId?: string;
+  initialDoctorId?: string;
 }) {
   const { locale, t } = useI18n();
   const [lookupRef, setLookupRef] = useState('');
@@ -25,7 +25,7 @@ export function AppointmentsPageView({
     startTime: string;
     endTime: string;
     status: string;
-    doctorId: number;
+    doctorId: string;
     patientName: string;
     doctorEn: string;
     doctorAr: string;

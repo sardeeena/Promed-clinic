@@ -3,7 +3,7 @@ import { InsurancePublicView } from '@/components/public/InsurancePublicView';
 
 export const dynamic = 'force-dynamic';
 
-export default function InsurancePage() {
-  const data = loadPublicClinicBundle();
+export default async function InsurancePage() {
+  const data = await loadPublicClinicBundle();
   return <InsurancePublicView data={data} />;
 }

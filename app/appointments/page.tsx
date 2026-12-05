@@ -9,12 +9,12 @@ export default async function AppointmentsPage({
   searchParams: Promise<{ specialty?: string; doctor?: string }>;
 }) {
   const sp = await searchParams;
-  const data = loadPublicClinicBundle();
+  const data = await loadPublicClinicBundle();
   return (
     <AppointmentsPageView
       data={data}
-      initialSpecialtyId={sp.specialty ? Number(sp.specialty) : undefined}
-      initialDoctorId={sp.doctor ? Number(sp.doctor) : undefined}
+      initialSpecialtyId={sp.specialty || undefined}
+      initialDoctorId={sp.doctor || undefined}
     />
   );
 }

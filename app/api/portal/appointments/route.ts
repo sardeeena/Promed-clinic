@@ -1,133 +1,174 @@
-import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { authenticateRequest, hasPermission } from '@/lib/auth/rbac';
-import { getCairoTodayIso, getDoctorAvailableSlots } from '@/lib/domain/booking';
+import { getCairoTodayIso, getDoctorAvailableSlots, normalizeHHMM } from '@/lib/domain/booking';
+import { loadDefaultBranchId } from '@/lib/public-data';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'appointments:read')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'appointments:read')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const fromDate = req.nextUrl.searchParams.get('from') || getCairoTodayIso();
+    const toDate = req.nextUrl.searchParams.get('to') || fromDate;
+    const doctorIdParam = req.nextUrl.searchParams.get('doctorId');
+
+    const admin = getSupabaseAdminClient();
+    let query = admin
+      .from('appointments')
+      .select(
+        `id, reference_code, branch_id, patient_id, doctor_id, specialty_id, source_code,
+         appointment_date, start_time, end_time, status, reason_for_visit, notes, checked_in_at, created_at,
+         patients!inner(patient_number, full_name, phone, is_international),
+         doctors!inner(display_name_en, display_name_ar),
+         specialties!inner(name_en, name_ar),
+         waiting_list_entries(id, queue_number, priority, status, called_at, created_at)`
+      )
+      .gte('appointment_date', fromDate)
+      .lte('appointment_date', toDate)
+      .order('appointment_date', { ascending: true })
+      .order('start_time', { ascending: true });
+
+    if (auth.user.role_code === 'doctor' && auth.user.doctor_id) {
+      query = query.eq('doctor_id', auth.user.doctor_id);
+    } else if (doctorIdParam && z.string().uuid().safeParse(doctorIdParam).success) {
+      query = query.eq('doctor_id', doctorIdParam);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      return jsonNoStore({ error: error.message }, { status: 500 });
+    }
+
+    const appointments = (data ?? []).map((a) => {
+      const p = a.patients as unknown as {
+        patient_number: string;
+        full_name: string;
+        phone: string;
+        is_international: boolean;
+      };
+      const d = a.doctors as unknown as { display_name_en: string; display_name_ar: string };
+      const s = a.specialties as unknown as { name_en: string; name_ar: string };
+      const wArr = Array.isArray(a.waiting_list_entries)
+        ? a.waiting_list_entries
+        : a.waiting_list_entries
+        ? [a.waiting_list_entries]
+        : [];
+      const w = wArr[0] as
+        | { id?: string; queue_number?: number; priority?: string; status?: string; created_at?: string }
+        | undefined;
+
+      return {
+        id: a.id,
+        reference_code: a.reference_code,
+        patient_id: a.patient_id,
+        doctor_id: a.doctor_id,
+        specialty_id: a.specialty_id,
+        appointment_date: a.appointment_date,
+        start_time: normalizeHHMM(String(a.start_time)),
+        end_time: normalizeHHMM(String(a.end_time)),
+        status: a.status,
+        source: a.source_code,
+        reason_for_visit: a.reason_for_visit,
+        patient_number: p.patient_number,
+        patient_name: p.full_name,
+        patient_phone: p.phone,
+        is_international: p.is_international,
+        doctor_en: d.display_name_en,
+        doctor_ar: d.display_name_ar,
+        specialty_en: s.name_en,
+        specialty_ar: s.name_ar,
+        waiting_id: w?.id ?? null,
+        queue_number: w?.queue_number ?? null,
+        queue_priority: w?.priority ?? null,
+        queue_status: w?.status ?? null,
+        arrived_at: w?.created_at ?? null,
+      };
+    });
+
+    return jsonNoStore({ appointments, fromDate, toDate });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load appointments');
   }
-
-  const fromDate = req.nextUrl.searchParams.get('from') || getCairoTodayIso();
-  const toDate = req.nextUrl.searchParams.get('to') || fromDate;
-  const doctorId = req.nextUrl.searchParams.get('doctorId');
-
-  let sql = `
-    SELECT a.*,
-           p.patient_number, p.full_name as patient_name, p.phone as patient_phone, p.is_international,
-           d.display_name_en as doctor_en, d.display_name_ar as doctor_ar,
-           s.name_en as specialty_en, s.name_ar as specialty_ar,
-           w.id as waiting_id, w.queue_number, w.priority as queue_priority, w.status as queue_status, w.arrived_at
-    FROM appointments a
-    JOIN patients p ON p.id = a.patient_id
-    JOIN doctors d ON d.id = a.doctor_id
-    JOIN specialties s ON s.id = a.specialty_id
-    LEFT JOIN waiting_list_entries w ON w.appointment_id = a.id
-    WHERE a.appointment_date >= ? AND a.appointment_date <= ?
-  `;
-  const params: Array<string | number> = [fromDate, toDate];
-
-  if (user!.role_code === 'doctor' && user!.doctor_id) {
-    sql += ' AND a.doctor_id = ?';
-    params.push(user!.doctor_id);
-  } else if (doctorId) {
-    sql += ' AND a.doctor_id = ?';
-    params.push(Number(doctorId));
-  }
-
-  sql += ' ORDER BY a.appointment_date ASC, a.start_time ASC';
-  const appointments = db.prepare(sql).all(...params);
-  return NextResponse.json({ appointments, fromDate, toDate });
 }
 
 const ReceptionCreateApptSchema = z.object({
-  patientId: z.number().int().positive(),
-  doctorId: z.number().int().positive(),
-  specialtyId: z.number().int().positive(),
+  patientId: z.string().uuid(),
+  doctorId: z.string().uuid(),
+  specialtyId: z.string().uuid(),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
-  source: z.enum(['reception', 'international_desk', 'phone']).default('reception'),
+  source: z.enum(['reception', 'international_desk', 'phone', 'whatsapp']).default('reception'),
   reasonForVisit: z.string().max(400).optional(),
 });
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'appointments:write')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
-  const parsed = ReceptionCreateApptSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid appointment payload', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const d = parsed.data;
   try {
-    const created = withTransaction(db, () => {
-      const slots = getDoctorAvailableSlots(db, d.doctorId, d.appointmentDate);
-      const slot = slots.find((s) => s.startTime === d.startTime);
-      if (!slot || !slot.available) {
-        return { error: 'Requested slot is not available (booked, past, or doctor on leave).' as const };
-      }
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'appointments:write')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
 
-      const branch = db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number };
-      const seq = (db.prepare('SELECT COUNT(*) as cnt FROM appointments').get() as { cnt: number }).cnt + 1;
-      const referenceCode = `PRM-${d.appointmentDate.slice(0, 4)}-${String(seq).padStart(4, '0')}-${crypto
-        .randomBytes(2)
-        .toString('hex')
-        .toUpperCase()}`;
+    const parsed = ReceptionCreateApptSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid appointment payload', issues: parsed.error.issues }, { status: 400 });
+    }
 
-      const res = db
-        .prepare(
-          `INSERT INTO appointments (reference_code, branch_id, patient_id, doctor_id, specialty_id, appointment_date, start_time, end_time, status, source, reason_for_visit, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)`
-        )
-        .run(
-          referenceCode,
-          branch.id,
-          d.patientId,
-          d.doctorId,
-          d.specialtyId,
-          d.appointmentDate,
-          slot.startTime,
-          slot.endTime,
-          d.source,
-          d.reasonForVisit?.trim() || null,
-          user!.id
-        );
+    const d = parsed.data;
+    const admin = getSupabaseAdminClient();
+    const slots = await getDoctorAvailableSlots(admin, d.doctorId, d.appointmentDate);
+    const slot = slots.find((s) => s.startTime === d.startTime);
+    if (!slot || !slot.available) {
+      return jsonNoStore(
+        { error: 'Requested slot is not available (booked, past, or doctor on leave).' },
+        { status: 409 }
+      );
+    }
 
-      const appointmentId = Number(res.lastInsertRowid);
-      recordAuditLog(db, {
-        user,
-        action: 'APPOINTMENT_CREATED_RECEPTION',
-        entityType: 'appointment',
-        entityId: appointmentId,
-        summary: `Booked ${referenceCode} for patient #${d.patientId} on ${d.appointmentDate} ${slot.startTime}`,
-      });
-
-      return { appointmentId, referenceCode };
+    const branchId = auth.user.branch_id ?? (await loadDefaultBranchId(admin));
+    const { data: rpcResult, error: rpcError } = await admin.rpc('book_appointment_atomic', {
+      p_branch_id: branchId,
+      p_doctor_id: d.doctorId,
+      p_specialty_id: d.specialtyId,
+      p_appointment_date: d.appointmentDate,
+      p_start_time: slot.startTime,
+      p_end_time: slot.endTime,
+      p_source_code: d.source,
+      p_status: 'confirmed',
+      p_patient_id: d.patientId,
+      p_reason_for_visit: d.reasonForVisit?.trim() || null,
+      p_created_by: auth.user.id,
+      p_enforce_schedule: true,
     });
 
-    if ('error' in created) {
-      return NextResponse.json({ error: created.error }, { status: 409 });
+    if (rpcError || !rpcResult) {
+      return jsonNoStore({ error: rpcError?.message || 'Unable to book slot' }, { status: 409 });
     }
-    return NextResponse.json(created, { status: 201 });
+
+    const result = rpcResult as { appointmentId: string; referenceCode: string };
+    await recordAuditLog({
+      user: auth.user,
+      action: 'APPOINTMENT_CREATED_RECEPTION',
+      entityType: 'appointment',
+      entityId: result.appointmentId,
+      summary: `Booked ${result.referenceCode} for patient ${d.patientId} on ${d.appointmentDate} ${slot.startTime}`,
+    });
+
+    return jsonNoStore(result, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unable to book slot' },
-      { status: 409 }
-    );
+    return handleApiError(err, 'Unable to book appointment', 409);
   }
 }
 
 const UpdateApptSchema = z.object({
-  appointmentId: z.number().int().positive(),
+  appointmentId: z.string().uuid(),
   status: z
     .enum([
       'requested',
@@ -140,99 +181,142 @@ const UpdateApptSchema = z.object({
       'no_show',
     ])
     .optional(),
-  priority: z.enum(['normal', 'urgent', 'priority']).optional(),
+  priority: z.enum(['normal', 'urgent']).optional(),
   newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   newStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   cancellationReason: z.string().max(300).optional(),
 });
 
 export async function PATCH(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasPermission(user, 'appointments:write')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasPermission(auth.user, 'appointments:write')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
 
-  const parsed = UpdateApptSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Invalid update payload' }, { status: 400 });
+    const parsed = UpdateApptSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid update payload', issues: parsed.error.issues }, { status: 400 });
+    }
 
-  const d = parsed.data;
-  const out = withTransaction(db, () => {
-    const appt = db.prepare('SELECT * FROM appointments WHERE id = ?').get(d.appointmentId) as
-      | {
-          id: number;
-          reference_code: string;
-          doctor_id: number;
-          appointment_date: string;
-          status: string;
-        }
-      | undefined;
+    const d = parsed.data;
+    const admin = getSupabaseAdminClient();
+    const { data: appt, error: fetchErr } = await admin
+      .from('appointments')
+      .select('id, reference_code, patient_id, doctor_id, appointment_date, status, checked_in_at')
+      .eq('id', d.appointmentId)
+      .maybeSingle();
 
-    if (!appt) return { status: 404 as const, error: 'Appointment not found' };
+    if (fetchErr || !appt) {
+      return jsonNoStore({ error: 'Appointment not found' }, { status: 404 });
+    }
 
     if (d.newDate && d.newStartTime) {
-      const slots = getDoctorAvailableSlots(db, appt.doctor_id, d.newDate);
+      const slots = await getDoctorAvailableSlots(admin, appt.doctor_id, d.newDate);
       const slot = slots.find((s) => s.startTime === d.newStartTime);
       if (!slot || !slot.available) {
-        return { status: 409 as const, error: 'New slot is not available' };
+        return jsonNoStore({ error: 'New slot is not available' }, { status: 409 });
       }
-      db.prepare(
-        `UPDATE appointments SET appointment_date = ?, start_time = ?, end_time = ?, status = 'confirmed', updated_at = datetime('now') WHERE id = ?`
-      ).run(d.newDate, slot.startTime, slot.endTime, appt.id);
+      const { error: reschedErr } = await admin.rpc('reschedule_appointment_atomic', {
+        p_appointment_id: appt.id,
+        p_new_date: d.newDate,
+        p_new_start_time: slot.startTime,
+        p_new_end_time: slot.endTime,
+        p_actor_id: auth.user.id,
+        p_reason: 'Rescheduled by reception staff',
+      });
+      if (reschedErr) {
+        return jsonNoStore({ error: reschedErr.message }, { status: 409 });
+      }
     }
 
-    if (d.status) {
-      db.prepare(
-        `UPDATE appointments
-         SET status = ?,
-             cancellation_reason = COALESCE(?, cancellation_reason),
-             checked_in_at = CASE WHEN ? IN ('checked_in', 'waiting') AND checked_in_at IS NULL THEN datetime('now') ELSE checked_in_at END,
-             updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(d.status, d.cancellationReason ?? null, d.status, appt.id);
+    if (d.status === 'cancelled') {
+      const { error: cancelErr } = await admin.rpc('cancel_appointment_atomic', {
+        p_appointment_id: appt.id,
+        p_actor_id: auth.user.id,
+        p_cancelled_by_type: 'staff',
+        p_reason: d.cancellationReason || 'Cancelled by reception',
+      });
+      if (cancelErr) {
+        return jsonNoStore({ error: cancelErr.message }, { status: 409 });
+      }
+    } else if (d.status) {
+      const updates: Record<string, unknown> = {
+        status: d.status,
+      };
+      if (d.cancellationReason) updates.cancellation_reason = d.cancellationReason;
+      if ((d.status === 'checked_in' || d.status === 'waiting') && !appt.checked_in_at) {
+        updates.checked_in_at = new Date().toISOString();
+      }
+      if (d.status === 'completed') {
+        updates.completed_at = new Date().toISOString();
+      }
+
+      const { error: updErr } = await admin.from('appointments').update(updates).eq('id', appt.id);
+      if (updErr) {
+        return jsonNoStore({ error: updErr.message }, { status: 500 });
+      }
+
+      await admin.from('appointment_status_history').insert({
+        appointment_id: appt.id,
+        previous_status: appt.status,
+        new_status: d.status,
+        changed_by: auth.user.id,
+        reason: d.cancellationReason || null,
+      });
 
       if (d.status === 'checked_in' || d.status === 'waiting') {
-        const existingQueue = db
-          .prepare('SELECT id FROM waiting_list_entries WHERE appointment_id = ?')
-          .get(appt.id);
-        if (!existingQueue) {
-          const maxQ = (
-            db
-              .prepare(
-                `SELECT COALESCE(MAX(w.queue_number), 0) as max_q
-                 FROM waiting_list_entries w
-                 JOIN appointments a ON a.id = w.appointment_id
-                 WHERE a.appointment_date = ?`
-              )
-              .get(appt.appointment_date) as { max_q: number }
-          ).max_q;
-          db.prepare(
-            `INSERT INTO waiting_list_entries (appointment_id, queue_number, priority, status)
-             VALUES (?, ?, ?, 'waiting')`
-          ).run(appt.id, maxQ + 1, d.priority ?? 'normal');
+        const { data: existingQ } = await admin
+          .from('waiting_list_entries')
+          .select('id')
+          .eq('appointment_id', appt.id)
+          .maybeSingle();
+        if (!existingQ) {
+          const { data: maxRows } = await admin
+            .from('waiting_list_entries')
+            .select('queue_number')
+            .eq('queue_date', appt.appointment_date)
+            .order('queue_number', { ascending: false })
+            .limit(1);
+          const nextQueue = ((maxRows?.[0]?.queue_number as number | undefined) ?? 0) + 1;
+          await admin.from('waiting_list_entries').insert({
+            appointment_id: appt.id,
+            patient_id: appt.patient_id,
+            doctor_id: appt.doctor_id,
+            queue_number: nextQueue,
+            queue_date: appt.appointment_date,
+            priority: d.priority ?? 'normal',
+            status: 'waiting',
+          });
         }
       } else if (d.status === 'in_consultation') {
-        db.prepare(
-          `UPDATE waiting_list_entries SET status = 'in_room', called_at = COALESCE(called_at, datetime('now')) WHERE appointment_id = ?`
-        ).run(appt.id);
+        await admin
+          .from('waiting_list_entries')
+          .update({ status: 'in_consultation', called_at: new Date().toISOString() })
+          .eq('appointment_id', appt.id);
       } else if (d.status === 'completed') {
-        db.prepare(`UPDATE waiting_list_entries SET status = 'done' WHERE appointment_id = ?`).run(appt.id);
-      } else if (d.status === 'cancelled' || d.status === 'no_show') {
-        db.prepare(`UPDATE waiting_list_entries SET status = 'left' WHERE appointment_id = ?`).run(appt.id);
+        await admin
+          .from('waiting_list_entries')
+          .update({ status: 'done', completed_at: new Date().toISOString() })
+          .eq('appointment_id', appt.id);
+      } else if (d.status === 'no_show') {
+        await admin.from('waiting_list_entries').update({ status: 'left' }).eq('appointment_id', appt.id);
       }
     }
 
-    recordAuditLog(db, {
-      user,
+    await recordAuditLog({
+      user: auth.user,
       action: 'APPOINTMENT_UPDATED',
       entityType: 'appointment',
       entityId: appt.id,
-      summary: `Updated ${appt.reference_code}: status=${d.status ?? appt.status}${d.newDate ? ` moved=${d.newDate} ${d.newStartTime}` : ''}`,
+      summary: `Updated ${appt.reference_code}: status=${d.status ?? appt.status}${
+        d.newDate ? ` moved=${d.newDate} ${d.newStartTime}` : ''
+      }`,
     });
 
-    return { status: 200 as const, ok: true };
-  });
-
-  if ('error' in out) return NextResponse.json({ error: out.error }, { status: out.status });
-  return NextResponse.json({ ok: true });
+    return jsonNoStore({ ok: true });
+  } catch (err) {
+    return handleApiError(err, 'Unable to update appointment');
+  }
 }

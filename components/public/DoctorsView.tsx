@@ -15,10 +15,10 @@ export function DoctorsView({
   selectedDoctorId,
 }: {
   data: PublicClinicBundle;
-  selectedDoctorId?: number;
+  selectedDoctorId?: string;
 }) {
   const { locale, t } = useI18n();
-  const [specialtyFilter, setSpecialtyFilter] = useState<number | 'all'>('all');
+  const [specialtyFilter, setSpecialtyFilter] = useState<string | 'all'>('all');
 
   const singleDoctor = selectedDoctorId
     ? data.doctors.find((d) => d.id === selectedDoctorId) ?? null

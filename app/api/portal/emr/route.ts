@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { getDb, withTransaction } from '@/lib/db/connection';
+import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
   authenticateRequest,
   canDoctorAccessPatient,
@@ -9,87 +9,160 @@ import {
   hasPermission,
 } from '@/lib/auth/rbac';
 import { recordAuditLog } from '@/lib/audit';
+import { handleApiError, jsonNoStore } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!hasAnyPermission(user, ['emr:read', 'lab:results_write'])) {
-    return NextResponse.json({ error: 'Forbidden: clinical access required' }, { status: 403 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyPermission(auth.user, ['emr:read', 'lab:results_write'])) {
+      return jsonNoStore({ error: 'Forbidden: clinical access required' }, { status: 403 });
+    }
+
+    const patientId = req.nextUrl.searchParams.get('patientId')?.trim() || '';
+    if (patientId && !z.string().uuid().safeParse(patientId).success) {
+      return jsonNoStore({ error: 'Invalid patientId' }, { status: 400 });
+    }
+
+    const admin = getSupabaseAdminClient();
+    if (patientId && auth.user.role_code === 'doctor' && !(await canDoctorAccessPatient(admin, auth.user, patientId))) {
+      return jsonNoStore({ error: 'Access denied to unassigned patient clinical records' }, { status: 403 });
+    }
+
+    const isDocScoped = auth.user.role_code === 'doctor' && Boolean(auth.user.doctor_id);
+
+    let encQuery = admin
+      .from('clinical_encounters')
+      .select(
+        `*,
+         patients!inner(full_name, patient_number),
+         doctors!inner(display_name_en, display_name_ar),
+         diagnoses(*),
+         clinical_record_amendments(*, profiles:author_profile_id(full_name_en))`
+      )
+      .order('encounter_date', { ascending: false })
+      .limit(50);
+
+    let rxQuery = admin
+      .from('prescriptions')
+      .select(
+        `*,
+         patients!inner(full_name),
+         doctors!inner(display_name_en, display_name_ar, license_number),
+         prescription_items(*)`
+      )
+      .order('issued_at', { ascending: false })
+      .limit(50);
+
+    let labQuery = admin
+      .from('laboratory_orders')
+      .select(
+        `*,
+         patients!inner(full_name),
+         doctors!inner(display_name_en),
+         laboratory_results(id, result_summary, reference_range, abnormal_flag, reviewed_at, attachment_id)`
+      )
+      .order('ordered_at', { ascending: false })
+      .limit(50);
+
+    if (patientId) {
+      encQuery = encQuery.eq('patient_id', patientId);
+      rxQuery = rxQuery.eq('patient_id', patientId);
+      labQuery = labQuery.eq('patient_id', patientId);
+    }
+    if (isDocScoped && auth.user.doctor_id) {
+      encQuery = encQuery.eq('doctor_id', auth.user.doctor_id);
+      rxQuery = rxQuery.eq('doctor_id', auth.user.doctor_id);
+      labQuery = labQuery.eq('doctor_id', auth.user.doctor_id);
+    }
+
+    const [{ data: encRows, error: encErr }, { data: rxRows, error: rxErr }, { data: labRows, error: labErr }] =
+      await Promise.all([encQuery, rxQuery, labQuery]);
+
+    if (encErr || rxErr || labErr) {
+      return jsonNoStore(
+        { error: encErr?.message || rxErr?.message || labErr?.message || 'Unable to load EMR records' },
+        { status: 500 }
+      );
+    }
+
+    const encounters = (encRows ?? []).map((enc) => {
+      const p = enc.patients as unknown as { full_name: string; patient_number: string };
+      const d = enc.doctors as unknown as { display_name_en: string; display_name_ar: string };
+      const amendments = (enc.clinical_record_amendments as unknown as Array<Record<string, unknown>> | null) ?? [];
+      return {
+        ...enc,
+        patient_name: p.full_name,
+        patient_number: p.patient_number,
+        doctor_en: d.display_name_en,
+        doctor_ar: d.display_name_ar,
+        diagnoses: (enc.diagnoses as unknown[]) ?? [],
+        addenda: amendments.map((a) => ({
+          id: a.id,
+          reason: a.reason,
+          addendum_text: a.amendment_text,
+          author_name: ((a.profiles as { full_name_en?: string } | null)?.full_name_en) ?? 'Clinician',
+          created_at: a.created_at,
+        })),
+      };
+    });
+
+    const prescriptions = (rxRows ?? []).map((rx) => {
+      const p = rx.patients as unknown as { full_name: string };
+      const d = rx.doctors as unknown as { display_name_en: string; display_name_ar: string; license_number: string | null };
+      return {
+        ...rx,
+        patient_name: p.full_name,
+        doctor_en: d.display_name_en,
+        doctor_ar: d.display_name_ar,
+        license_number: d.license_number,
+        items: (rx.prescription_items as unknown[]) ?? [],
+      };
+    });
+
+    const labOrders = (labRows ?? []).map((lo) => {
+      const p = lo.patients as unknown as { full_name: string };
+      const d = lo.doctors as unknown as { display_name_en: string };
+      const resArr = Array.isArray(lo.laboratory_results)
+        ? lo.laboratory_results
+        : lo.laboratory_results
+        ? [lo.laboratory_results]
+        : [];
+      const lr = resArr[0] as
+        | {
+            id?: string;
+            result_summary?: string;
+            reference_range?: string | null;
+            abnormal_flag?: boolean;
+            reviewed_at?: string | null;
+            attachment_id?: string | null;
+          }
+        | undefined;
+      return {
+        ...lo,
+        patient_name: p.full_name,
+        doctor_en: d.display_name_en,
+        result_id: lr?.id ?? null,
+        result_summary: lr?.result_summary ?? null,
+        reference_range: lr?.reference_range ?? null,
+        abnormal_flag: lr?.abnormal_flag ? 1 : 0,
+        reviewed_at: lr?.reviewed_at ?? null,
+        attachment_id: lr?.attachment_id ?? null,
+      };
+    });
+
+    return jsonNoStore({ encounters, prescriptions, labOrders });
+  } catch (err) {
+    return handleApiError(err, 'Unable to load EMR records');
   }
-
-  const patientId = Number(req.nextUrl.searchParams.get('patientId') || 0);
-  if (patientId > 0 && user!.role_code === 'doctor' && !canDoctorAccessPatient(db, user!, patientId)) {
-    return NextResponse.json({ error: 'Access denied to unassigned patient clinical records' }, { status: 403 });
-  }
-
-  const whereClause = patientId > 0 ? 'WHERE e.patient_id = ?' : '';
-  const params = patientId > 0 ? [patientId] : [];
-
-  const encounters = db
-    .prepare(
-      `SELECT e.*, p.full_name as patient_name, p.patient_number,
-              d.display_name_en as doctor_en, d.display_name_ar as doctor_ar
-       FROM encounters e
-       JOIN patients p ON p.id = e.patient_id
-       JOIN doctors d ON d.id = e.doctor_id
-       ${whereClause}
-       ORDER BY e.encounter_date DESC, e.id DESC LIMIT 50`
-    )
-    .all(...params) as Array<{ id: number; patient_id: number }>;
-
-  const diagStmt = db.prepare('SELECT * FROM diagnoses WHERE encounter_id = ?');
-  const addendaStmt = db.prepare(
-    `SELECT ea.*, u.full_name_en as author_name FROM encounter_addenda ea JOIN users u ON u.id = ea.author_id WHERE ea.encounter_id = ? ORDER BY ea.created_at ASC`
-  );
-
-  const enrichedEncounters = encounters.map((enc) => ({
-    ...enc,
-    diagnoses: diagStmt.all(enc.id),
-    addenda: addendaStmt.all(enc.id),
-  }));
-
-  const rxWhere = patientId > 0 ? 'WHERE pr.patient_id = ?' : '';
-  const prescriptions = db
-    .prepare(
-      `SELECT pr.*, p.full_name as patient_name, d.display_name_en as doctor_en, d.display_name_ar as doctor_ar, d.license_number
-       FROM prescriptions pr
-       JOIN patients p ON p.id = pr.patient_id
-       JOIN doctors d ON d.id = pr.doctor_id
-       ${rxWhere}
-       ORDER BY pr.issued_at DESC LIMIT 50`
-    )
-    .all(...params) as Array<{ id: number }>;
-
-  const rxItemStmt = db.prepare('SELECT * FROM prescription_items WHERE prescription_id = ?');
-  const enrichedRx = prescriptions.map((r) => ({ ...r, items: rxItemStmt.all(r.id) }));
-
-  const labWhere = patientId > 0 ? 'WHERE lo.patient_id = ?' : '';
-  const labOrders = db
-    .prepare(
-      `SELECT lo.*, p.full_name as patient_name, d.display_name_en as doctor_en,
-              lr.id as result_id, lr.result_summary, lr.reference_range, lr.abnormal_flag, lr.reviewed_at, lr.attachment_id
-       FROM lab_orders lo
-       JOIN patients p ON p.id = lo.patient_id
-       JOIN doctors d ON d.id = lo.doctor_id
-       LEFT JOIN lab_results lr ON lr.lab_order_id = lo.id
-       ${labWhere}
-       ORDER BY lo.ordered_at DESC LIMIT 50`
-    )
-    .all(...params);
-
-  return NextResponse.json({
-    encounters: enrichedEncounters,
-    prescriptions: enrichedRx,
-    labOrders,
-  });
 }
 
 const EmrActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create_encounter'),
-    patientId: z.number().int().positive(),
-    appointmentId: z.number().int().positive().optional(),
-    doctorId: z.number().int().positive(),
+    patientId: z.string().uuid(),
+    appointmentId: z.string().uuid().optional(),
+    doctorId: z.string().uuid(),
     chiefComplaint: z.string().min(2).max(500),
     clinicalNotes: z.string().max(4000).default(''),
     examinationFindings: z.string().max(4000).default(''),
@@ -109,15 +182,15 @@ const EmrActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('add_addendum'),
-    encounterId: z.number().int().positive(),
+    encounterId: z.string().uuid(),
     reason: z.string().min(3).max(300),
     addendumText: z.string().min(3).max(3000),
   }),
   z.object({
     action: z.literal('create_prescription'),
-    encounterId: z.number().int().positive(),
-    patientId: z.number().int().positive(),
-    doctorId: z.number().int().positive(),
+    encounterId: z.string().uuid(),
+    patientId: z.string().uuid(),
+    doctorId: z.string().uuid(),
     notes: z.string().max(600).optional(),
     items: z
       .array(
@@ -133,9 +206,9 @@ const EmrActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('create_lab_order'),
-    encounterId: z.number().int().positive().optional(),
-    patientId: z.number().int().positive(),
-    doctorId: z.number().int().positive(),
+    encounterId: z.string().uuid().optional(),
+    patientId: z.string().uuid(),
+    doctorId: z.string().uuid(),
     testName: z.string().min(2).max(180),
     testCode: z.string().max(40).optional(),
     priority: z.enum(['routine', 'urgent', 'stat']).default('routine'),
@@ -143,197 +216,246 @@ const EmrActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('record_lab_result'),
-    labOrderId: z.number().int().positive(),
+    labOrderId: z.string().uuid(),
     resultSummary: z.string().min(2).max(2000),
     referenceRange: z.string().max(200).optional(),
     abnormalFlag: z.boolean().default(false),
-    attachmentId: z.number().int().positive().optional(),
-    markReviewedByDoctorId: z.number().int().positive().optional(),
+    attachmentId: z.string().uuid().optional(),
+    markReviewedByDoctorId: z.string().uuid().optional(),
   }),
 ]);
 
 export async function POST(req: NextRequest) {
-  const db = getDb();
-  const user = authenticateRequest(db, req);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    const auth = await authenticateRequest(req);
+    if (!auth) return jsonNoStore({ error: 'Unauthorized' }, { status: 401 });
 
-  const parsed = EmrActionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid clinical payload', issues: parsed.error.issues }, { status: 400 });
-  }
-
-  const p = parsed.data;
-
-  if (p.action === 'create_encounter') {
-    if (!hasPermission(user, 'emr:write')) {
-      return NextResponse.json({ error: 'Forbidden: licensed clinician permissions required' }, { status: 403 });
-    }
-    if (user.role_code === 'doctor' && !canDoctorAccessPatient(db, user, p.patientId)) {
-      return NextResponse.json({ error: 'Access denied to unassigned patient' }, { status: 403 });
+    const parsed = EmrActionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid clinical payload', issues: parsed.error.issues }, { status: 400 });
     }
 
-    const encId = withTransaction(db, () => {
-      const res = db
-        .prepare(
-          `INSERT INTO encounters (appointment_id, patient_id, doctor_id, encounter_date, chief_complaint, clinical_notes, examination_findings, vital_signs_json, treatment_plan, follow_up_instructions, status, signed_at, signed_by)
-           VALUES (?, ?, ?, datetime('now'), ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          p.appointmentId ?? null,
-          p.patientId,
-          p.doctorId,
-          p.chiefComplaint.trim(),
-          p.clinicalNotes,
-          p.examinationFindings,
-          p.vitalSignsJson,
-          p.treatmentPlan,
-          p.followUpInstructions,
-          p.signNow ? 'signed' : 'open',
-          p.signNow ? new Date().toISOString() : null,
-          p.signNow ? user.id : null
-        );
-      const id = Number(res.lastInsertRowid);
-      for (const diag of p.diagnoses) {
-        db.prepare(
-          `INSERT INTO diagnoses (encounter_id, icd_code, description, diagnosis_type, approved_by_doctor_id)
-           VALUES (?, ?, ?, ?, ?)`
-        ).run(id, diag.icdCode ?? null, diag.description.trim(), diag.diagnosisType, p.doctorId);
+    const p = parsed.data;
+    const admin = getSupabaseAdminClient();
+
+    if (p.action === 'create_encounter') {
+      if (!hasPermission(auth.user, 'emr:write')) {
+        return jsonNoStore({ error: 'Forbidden: licensed clinician permissions required' }, { status: 403 });
       }
+      if (auth.user.role_code === 'doctor' && !(await canDoctorAccessPatient(admin, auth.user, p.patientId))) {
+        return jsonNoStore({ error: 'Access denied to unassigned patient' }, { status: 403 });
+      }
+
+      let vitalsObj: Record<string, unknown> = {};
+      try {
+        vitalsObj = JSON.parse(p.vitalSignsJson || '{}') as Record<string, unknown>;
+      } catch {
+        vitalsObj = {};
+      }
+
+      const { data: enc, error: encErr } = await admin
+        .from('clinical_encounters')
+        .insert({
+          appointment_id: p.appointmentId ?? null,
+          patient_id: p.patientId,
+          doctor_id: p.doctorId,
+          chief_complaint: p.chiefComplaint.trim(),
+          clinical_notes: p.clinicalNotes,
+          examination_findings: p.examinationFindings,
+          treatment_plan: p.followUpInstructions
+            ? `${p.treatmentPlan}${p.treatmentPlan ? '\n' : ''}Follow-up: ${p.followUpInstructions}`
+            : p.treatmentPlan,
+          vitals_json: vitalsObj,
+          status: p.signNow ? 'signed' : 'draft',
+          signed_at: p.signNow ? new Date().toISOString() : null,
+          signed_by: p.signNow ? auth.user.id : null,
+        })
+        .select('id')
+        .single();
+
+      if (encErr || !enc) {
+        return jsonNoStore({ error: encErr?.message || 'Unable to create encounter' }, { status: 400 });
+      }
+
+      if (p.diagnoses.length > 0) {
+        await admin.from('diagnoses').insert(
+          p.diagnoses.map((diag) => ({
+            encounter_id: enc.id,
+            icd_code: diag.icdCode?.trim() || null,
+            description: diag.description.trim(),
+            diagnosis_type: diag.diagnosisType,
+          }))
+        );
+      }
+
       if (p.appointmentId) {
-        db.prepare(`UPDATE appointments SET status = 'completed', updated_at = datetime('now') WHERE id = ?`).run(
-          p.appointmentId
-        );
+        await admin
+          .from('appointments')
+          .update({ status: 'completed', completed_at: new Date().toISOString() })
+          .eq('id', p.appointmentId);
       }
-      recordAuditLog(db, {
-        user,
+
+      await recordAuditLog({
+        user: auth.user,
         action: 'ENCOUNTER_CREATED',
         entityType: 'encounter',
-        entityId: id,
-        summary: `Created clinical encounter #${id} for patient #${p.patientId}`,
+        entityId: enc.id,
+        summary: `Created clinical encounter ${enc.id} for patient ${p.patientId}`,
       });
-      return id;
-    });
-    return NextResponse.json({ encounterId: encId }, { status: 201 });
-  }
 
-  if (p.action === 'add_addendum') {
-    if (!hasPermission(user, 'emr:write')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return jsonNoStore({ encounterId: enc.id }, { status: 201 });
     }
-    withTransaction(db, () => {
-      db.prepare(
-        `INSERT INTO encounter_addenda (encounter_id, author_id, reason, addendum_text) VALUES (?, ?, ?, ?)`
-      ).run(p.encounterId, user.id, p.reason.trim(), p.addendumText.trim());
-      db.prepare(`UPDATE encounters SET status = 'amended', updated_at = datetime('now') WHERE id = ?`).run(
-        p.encounterId
-      );
-      recordAuditLog(db, {
-        user,
+
+    if (p.action === 'add_addendum') {
+      if (!hasPermission(auth.user, 'emr:write')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { error: addErr } = await admin.from('clinical_record_amendments').insert({
+        encounter_id: p.encounterId,
+        author_profile_id: auth.user.id,
+        reason: p.reason.trim(),
+        amendment_text: p.addendumText.trim(),
+      });
+      if (addErr) return jsonNoStore({ error: addErr.message }, { status: 400 });
+
+      await recordAuditLog({
+        user: auth.user,
         action: 'ENCOUNTER_AMENDED',
         entityType: 'encounter',
         entityId: p.encounterId,
-        summary: `Added clinical addendum to encounter #${p.encounterId}: ${p.reason.trim()}`,
+        summary: `Added clinical addendum to encounter ${p.encounterId}: ${p.reason.trim()}`,
       });
-    });
-    return NextResponse.json({ ok: true }, { status: 201 });
-  }
-
-  if (p.action === 'create_prescription') {
-    if (!hasPermission(user, 'prescriptions:write')) {
-      return NextResponse.json({ error: 'Forbidden: prescribing clinician permissions required' }, { status: 403 });
+      return jsonNoStore({ ok: true }, { status: 201 });
     }
-    const rx = withTransaction(db, () => {
-      const seq = (db.prepare('SELECT COUNT(*) as cnt FROM prescriptions').get() as { cnt: number }).cnt + 1;
-      const rxNum = `RX-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}-${crypto
+
+    if (p.action === 'create_prescription') {
+      if (!hasPermission(auth.user, 'prescriptions:write')) {
+        return jsonNoStore({ error: 'Forbidden: prescribing clinician permissions required' }, { status: 403 });
+      }
+      const { count } = await admin.from('prescriptions').select('id', { count: 'exact', head: true });
+      const rxNum = `RX-${new Date().getFullYear()}-${String((count ?? 0) + 1001).padStart(5, '0')}-${crypto
         .randomBytes(1)
         .toString('hex')
         .toUpperCase()}`;
-      const res = db
-        .prepare(
-          `INSERT INTO prescriptions (prescription_number, encounter_id, patient_id, doctor_id, status, notes)
-           VALUES (?, ?, ?, ?, 'issued', ?)`
-        )
-        .run(rxNum, p.encounterId, p.patientId, p.doctorId, p.notes ?? null);
-      const rxId = Number(res.lastInsertRowid);
-      for (const item of p.items) {
-        db.prepare(
-          `INSERT INTO prescription_items (prescription_id, medication_name, dosage, frequency, duration, instructions)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        ).run(rxId, item.medicationName, item.dosage, item.frequency, item.duration, item.instructions ?? null);
+
+      const { data: rx, error: rxErr } = await admin
+        .from('prescriptions')
+        .insert({
+          prescription_number: rxNum,
+          encounter_id: p.encounterId,
+          patient_id: p.patientId,
+          doctor_id: p.doctorId,
+          status: 'issued',
+          notes: p.notes ?? null,
+        })
+        .select('id, prescription_number')
+        .single();
+
+      if (rxErr || !rx) {
+        return jsonNoStore({ error: rxErr?.message || 'Unable to issue prescription' }, { status: 400 });
       }
-      recordAuditLog(db, {
-        user,
+
+      await admin.from('prescription_items').insert(
+        p.items.map((item) => ({
+          prescription_id: rx.id,
+          medication_name: item.medicationName,
+          dosage: item.dosage,
+          frequency: item.frequency,
+          duration: item.duration,
+          instructions: item.instructions ?? null,
+        }))
+      );
+
+      await recordAuditLog({
+        user: auth.user,
         action: 'PRESCRIPTION_ISSUED',
         entityType: 'prescription',
-        entityId: rxId,
-        summary: `Issued prescription ${rxNum} for patient #${p.patientId}`,
+        entityId: rx.id,
+        summary: `Issued prescription ${rx.prescription_number} for patient ${p.patientId}`,
       });
-      return { prescriptionId: rxId, prescriptionNumber: rxNum };
-    });
-    return NextResponse.json(rx, { status: 201 });
-  }
 
-  if (p.action === 'create_lab_order') {
-    if (!hasPermission(user, 'lab:order')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return jsonNoStore({ prescriptionId: rx.id, prescriptionNumber: rx.prescription_number }, { status: 201 });
     }
-    const seq = (db.prepare('SELECT COUNT(*) as cnt FROM lab_orders').get() as { cnt: number }).cnt + 1;
-    const orderNumber = `LAB-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}`;
-    const res = db
-      .prepare(
-        `INSERT INTO lab_orders (order_number, encounter_id, patient_id, doctor_id, test_name, test_code, priority, clinical_indication)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        orderNumber,
-        p.encounterId ?? null,
-        p.patientId,
-        p.doctorId,
-        p.testName.trim(),
-        p.testCode ?? null,
-        p.priority,
-        p.clinicalIndication ?? null
-      );
-    recordAuditLog(db, {
-      user,
-      action: 'LAB_ORDER_CREATED',
-      entityType: 'lab_order',
-      entityId: Number(res.lastInsertRowid),
-      summary: `Ordered lab test ${orderNumber} (${p.testName}) for patient #${p.patientId}`,
+
+    if (p.action === 'create_lab_order') {
+      if (!hasPermission(auth.user, 'lab:order')) {
+        return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { count } = await admin.from('laboratory_orders').select('id', { count: 'exact', head: true });
+      const orderNumber = `LAB-${new Date().getFullYear()}-${String((count ?? 0) + 1001).padStart(5, '0')}-${crypto
+        .randomBytes(1)
+        .toString('hex')
+        .toUpperCase()}`;
+
+      const { data: lo, error: loErr } = await admin
+        .from('laboratory_orders')
+        .insert({
+          order_number: orderNumber,
+          encounter_id: p.encounterId ?? null,
+          patient_id: p.patientId,
+          doctor_id: p.doctorId,
+          test_name: p.testName.trim(),
+          priority: p.priority,
+          clinical_indication: p.clinicalIndication ?? null,
+          status: 'ordered',
+        })
+        .select('id, order_number')
+        .single();
+
+      if (loErr || !lo) {
+        return jsonNoStore({ error: loErr?.message || 'Unable to create lab order' }, { status: 400 });
+      }
+
+      if (p.testCode) {
+        await admin.from('laboratory_order_items').insert({
+          lab_order_id: lo.id,
+          test_code: p.testCode.trim(),
+          test_name: p.testName.trim(),
+        });
+      }
+
+      await recordAuditLog({
+        user: auth.user,
+        action: 'LAB_ORDER_CREATED',
+        entityType: 'lab_order',
+        entityId: lo.id,
+        summary: `Ordered lab test ${lo.order_number} (${p.testName}) for patient ${p.patientId}`,
+      });
+
+      return jsonNoStore({ labOrderId: lo.id, orderNumber: lo.order_number }, { status: 201 });
+    }
+
+    if (!hasPermission(auth.user, 'lab:results_write')) {
+      return jsonNoStore({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const { error: resErr } = await admin.from('laboratory_results').insert({
+      lab_order_id: p.labOrderId,
+      result_summary: p.resultSummary.trim(),
+      reference_range: p.referenceRange ?? null,
+      abnormal_flag: p.abnormalFlag,
+      attachment_id: p.attachmentId ?? null,
+      entered_by: auth.user.id,
+      reviewed_by_doctor_id: p.markReviewedByDoctorId ?? null,
+      reviewed_at: p.markReviewedByDoctorId ? new Date().toISOString() : null,
     });
-    return NextResponse.json({ labOrderId: Number(res.lastInsertRowid), orderNumber }, { status: 201 });
-  }
+    if (resErr) return jsonNoStore({ error: resErr.message }, { status: 400 });
 
-  if (!hasPermission(user, 'lab:results_write')) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+    await admin
+      .from('laboratory_orders')
+      .update({ status: p.markReviewedByDoctorId ? 'reviewed' : 'result_entered' })
+      .eq('id', p.labOrderId);
 
-  withTransaction(db, () => {
-    db.prepare(
-      `INSERT INTO lab_results (lab_order_id, result_summary, reference_range, abnormal_flag, attachment_id, entered_by, reviewed_by_doctor_id, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      p.labOrderId,
-      p.resultSummary.trim(),
-      p.referenceRange ?? null,
-      p.abnormalFlag ? 1 : 0,
-      p.attachmentId ?? null,
-      user.id,
-      p.markReviewedByDoctorId ?? null,
-      p.markReviewedByDoctorId ? new Date().toISOString() : null
-    );
-    db.prepare(`UPDATE lab_orders SET status = ? WHERE id = ?`).run(
-      p.markReviewedByDoctorId ? 'reviewed' : 'result_ready',
-      p.labOrderId
-    );
-    recordAuditLog(db, {
-      user,
+    await recordAuditLog({
+      user: auth.user,
       action: 'LAB_RESULT_RECORDED',
       entityType: 'lab_order',
       entityId: p.labOrderId,
-      summary: `Recorded lab result for order #${p.labOrderId}`,
+      summary: `Recorded lab result for order ${p.labOrderId}`,
     });
-  });
 
-  return NextResponse.json({ ok: true }, { status: 201 });
+    return jsonNoStore({ ok: true }, { status: 201 });
+  } catch (err) {
+    return handleApiError(err, 'Unable to process clinical request');
+  }
 }

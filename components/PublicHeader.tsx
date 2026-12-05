@@ -17,7 +17,7 @@ import { useI18n } from './AppProviders';
 import { PROMED_ASSETS } from '@/lib/tokens';
 
 export interface PublicSpecialtySummary {
-  id: number;
+  id: string;
   slug: string;
   name_en: string;
   name_ar: string;
