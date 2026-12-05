@@ -44,7 +44,7 @@ async function createTestUser(
   );
 }
 
-test('Supabase PostgreSQL migrations 0001-0008 and seed install cleanly from scratch', async () => {
+test('Supabase PostgreSQL migrations 0001-0009 and seed install cleanly from scratch', async () => {
   const pg = await createMigratedPostgres();
 
   const tables = await pg.query<{ tablename: string; rowsecurity: boolean }>(
@@ -74,6 +74,87 @@ test('Supabase PostgreSQL migrations 0001-0008 and seed install cleanly from scr
   assert.equal(seedCounts.rows[0].perms, '28');
   assert.equal(seedCounts.rows[0].specs, '6');
   assert.equal(seedCounts.rows[0].docs, '6');
+
+  await pg.close();
+});
+
+test('patient registration and public booking RPCs are executable only by service_role', async () => {
+  const pg = await createMigratedPostgres();
+  const grants = await pg.query<{
+    register_anon: boolean;
+    register_authenticated: boolean;
+    register_service: boolean;
+    booking_anon: boolean;
+    booking_authenticated: boolean;
+    booking_service: boolean;
+  }>(
+    `SELECT
+      has_function_privilege('anon', 'public.register_patient_portal_account(uuid,uuid,text,text,text,text,text,inet)', 'EXECUTE') AS register_anon,
+      has_function_privilege('authenticated', 'public.register_patient_portal_account(uuid,uuid,text,text,text,text,text,inet)', 'EXECUTE') AS register_authenticated,
+      has_function_privilege('service_role', 'public.register_patient_portal_account(uuid,uuid,text,text,text,text,text,inet)', 'EXECUTE') AS register_service,
+      has_function_privilege('anon', 'public.book_public_appointment_atomic(uuid,uuid,uuid,date,time,time,text,text,text,text,text,text,boolean)', 'EXECUTE') AS booking_anon,
+      has_function_privilege('authenticated', 'public.book_public_appointment_atomic(uuid,uuid,uuid,date,time,time,text,text,text,text,text,text,boolean)', 'EXECUTE') AS booking_authenticated,
+      has_function_privilege('service_role', 'public.book_public_appointment_atomic(uuid,uuid,uuid,date,time,time,text,text,text,text,text,text,boolean)', 'EXECUTE') AS booking_service`
+  );
+  assert.deepEqual(grants.rows[0], {
+    register_anon: false,
+    register_authenticated: false,
+    register_service: true,
+    booking_anon: false,
+    booking_authenticated: false,
+    booking_service: true,
+  });
+  await pg.close();
+});
+
+test('public bookings never attach an unverified phone number to an existing patient chart', async () => {
+  const pg = await createMigratedPostgres();
+  const branchId = (await pg.query<{ id: string }>('SELECT id FROM public.branches LIMIT 1')).rows[0].id;
+  const doc = (await pg.query<{ id: string; specialty_id: string }>(
+    'SELECT id, specialty_id FROM public.doctors LIMIT 1'
+  )).rows[0];
+  const phone = '+201009998877';
+  const normalizedPhone = '201009998877';
+
+  // Existing chart with this number must not be reused by anonymous public booking.
+  const legacyPatientId = (await pg.query<{ id: string }>(
+    `INSERT INTO public.patients (patient_number, branch_id, full_name, phone, phone_normalized)
+     VALUES ('PRM-P-LEGACY-BOOK', $1, 'Existing Chart', $2, $3) RETURNING id`,
+    [branchId, phone, normalizedPhone]
+  )).rows[0].id;
+
+  const first = (await pg.query<{ book_public_appointment_atomic: { patientId: string } }>(
+    `SELECT public.book_public_appointment_atomic(
+      $1::uuid, $2::uuid, $3::uuid, '2027-01-02'::date, '11:00'::time, '11:30'::time,
+      'Visitor One', $4, $5, 'one@example.test', 'en', 'Consultation', FALSE
+    )`,
+    [branchId, doc.id, doc.specialty_id, phone, normalizedPhone]
+  )).rows[0].book_public_appointment_atomic;
+
+  const second = (await pg.query<{ book_public_appointment_atomic: { patientId: string } }>(
+    `SELECT public.book_public_appointment_atomic(
+      $1::uuid, $2::uuid, $3::uuid, '2027-01-02'::date, '11:30'::time, '12:00'::time,
+      'Visitor Two', $4, $5, 'two@example.test', 'en', 'Consultation', FALSE
+    )`,
+    [branchId, doc.id, doc.specialty_id, phone, normalizedPhone]
+  )).rows[0].book_public_appointment_atomic;
+
+  assert.notEqual(first.patientId, legacyPatientId);
+  assert.notEqual(second.patientId, legacyPatientId);
+  assert.notEqual(first.patientId, second.patientId);
+
+  const legacy = await pg.query<{ id: string; full_name: string }>(
+    'SELECT id, full_name FROM public.patients WHERE id = $1',
+    [legacyPatientId]
+  );
+  assert.equal(legacy.rows[0].full_name, 'Existing Chart');
+
+  const appointments = await pg.query<{ patient_id: string }>(
+    `SELECT patient_id FROM public.appointments
+     WHERE patient_id IN ($1, $2) ORDER BY created_at`,
+    [first.patientId, second.patientId]
+  );
+  assert.deepEqual(appointments.rows.map((r) => r.patient_id), [first.patientId, second.patientId]);
 
   await pg.close();
 });

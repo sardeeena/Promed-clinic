@@ -3,7 +3,7 @@
 ## 1. Environment & Technology Stack
 - **Framework**: Next.js 15+ (App Router, React 19, TypeScript strict mode)
 - **Styling & Animation**: Tailwind CSS v4, `motion/react`, `lucide-react`, `Cairo` + `Plus Jakarta Sans` + `IBM Plex Mono` fonts
-- **Database**: **Supabase PostgreSQL 17+** (`supabase/migrations/202612050001`–`0008` + `supabase/seed.sql`), using UUID primary keys, strict foreign keys, partial unique booking constraint (`idx_appointments_unique_active_slot`), immutable audit/financial/signed-EMR triggers, atomic `PL/pgSQL` transaction RPCs, and explicit `GRANT` + Row Level Security (RLS) policies on every table.
+- **Database**: **Supabase PostgreSQL 17+** (`supabase/migrations/202612050001`–`0009` + `supabase/seed.sql`), using UUID primary keys, strict foreign keys, partial unique booking constraint (`idx_appointments_unique_active_slot`), immutable audit/financial/signed-EMR triggers, atomic `PL/pgSQL` transaction RPCs, and explicit `GRANT` + Row Level Security (RLS) policies on every table.
 - **Authentication & SSR Session Management**: **Supabase Auth** (`@supabase/ssr`, Next.js 15 `middleware.ts`) with HttpOnly cookies, DB-backed RBAC claims via `internal.custom_access_token_hook`, native TOTP MFA (`aal1` → `aal2` enforcement on staff/admin routes), and one-time cryptographically locked Super Admin bootstrap (`public.claim_first_super_admin`).
 - **File Storage**: **Supabase Private Storage** (5 private buckets: `medical-records`, `prescriptions`, `lab-reports`, `insurance-docs`, `clinical-attachments`), magic-byte signature validation, SHA-256 checksums, `storage.objects` RLS, and short-lived server-minted signed URLs (`createSignedUrl`) / streamed RBAC-guarded downloads via `/api/attachments/[id]`.
 - **Notifications & Realtime**: **Nodemailer** SMTP relay (`SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM`), **Meta WhatsApp Cloud API** (`WHATSAPP_CLOUD_API_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID`), and **Supabase Realtime** filtered operationally (`appointments` and `waiting_list_entries` in Reception without broadcasting clinical notes/PHI).
@@ -11,7 +11,7 @@
 
 ---
 
-## 2. Authoritative PostgreSQL Schema (76 Public Tables + 9 Atomic RPCs)
+## 2. Authoritative PostgreSQL Schema (76 Public Tables + 8 Atomic Workflow RPCs + 3 Restricted Auth/Service RPCs)
 The single authoritative schema lives in `supabase/migrations/`:
 
 1. **`202612050001_extensions_and_core_rbac.sql`** (12 tables + token hook):
@@ -22,25 +22,26 @@ The single authoritative schema lives in `supabase/migrations/`:
    - `app_bootstrap_state` (single-row permanent Super Admin bootstrap lock)
    - `system_settings` (centrally editable Hurghada clinic details, hours, policies, `verification_status`)
    - `internal.custom_access_token_hook(event jsonb)` — injects DB-authoritative `app_metadata.role_code` and `is_active` into issued JWTs.
-2. **`202612050002_clinic_scheduling_and_patients.sql`** (20 tables):
+2. **`202612050002_clinic_scheduling_and_patients.sql`** (24 tables):
    - Catalog & Scheduling: `specialties`, `services`, `doctors`, `doctor_specialties`, `doctor_services`, `clinic_schedules`, `doctor_schedules`, `doctor_leaves`, `holidays`, `appointment_types`, `booking_sources`
-   - Patient Domain: `patients` (`PRM-P-XXXXXX`), `patient_profiles`, `patient_contacts`, `patient_addresses`, `patient_emergency_contacts`, `patient_allergies`, `patient_medical_histories`, `patient_consents`
+   - Patient Domain: `patients` (`PRM-P-XXXXX`), `patient_profiles`, `patient_contacts`, `patient_addresses`, `patient_emergency_contacts`, `patient_allergies`, `patient_medical_histories`, `patient_consents`
    - Scheduling & Queue: `appointments` (with `idx_appointments_unique_active_slot` on `(doctor_id, appointment_date, start_time)` where `status NOT IN ('cancelled','no_show','rescheduled')`), `appointment_status_history`, `appointment_cancellations`, `appointment_reschedules`, `waiting_list_entries`
-3. **`202612050003_emr_lab_and_attachments.sql`** (11 tables + immutability triggers):
+3. **`202612050003_emr_lab_and_attachments.sql`** (12 tables + immutability triggers):
    - `clinical_encounters` (`internal.guard_signed_encounter()` blocks edits/deletes after signing), `clinical_notes`, `clinical_record_amendments` (`internal.mark_encounter_amended()` transitions `signed -> amended`), `diagnoses`
    - `prescriptions`, `prescription_items`
    - `laboratory_orders`, `laboratory_order_items`, `laboratory_results`
    - `medical_attachments`, `document_metadata`, `data_retention_records`
-4. **`202612050004_insurance_and_finance.sql`** (17 tables + immutability triggers):
+4. **`202612050004_insurance_and_finance.sql`** (20 tables + immutability triggers):
    - Insurance & Pre-Auth: `insurance_providers` (`approval_status`, `publicly_listed`), `insurance_plans`, `patient_insurance_policies`, `eligibility_checks`, `authorizations`, `guarantees_of_payment`
    - Billing & Ledger: `financial_categories`, `invoices`, `invoice_items`, `payments`, `payment_allocations`, `refunds`, `expenses`, `financial_transactions`, `daily_reconciliations` (piastre integer accounting in `EGP`/`USD`/`EUR`/`GBP`; `internal.block_immutable_write()` guards `payments`, `refunds`, `financial_transactions`, `daily_reconciliations`)
    - Claims: `insurance_claims` (8-state workflow), `insurance_claim_items`, `claim_documents`, `claim_payments`, `claim_reconciliations`
-5. **`202612050005_cms_notifications_audit_and_rpcs.sql`** (7 tables + 9 atomic/service RPCs):
+5. **`202612050005_cms_notifications_audit_and_rpcs.sql`** (8 tables + 9 atomic/service RPCs):
    - Operations & CMS: `international_enquiries`, `notification_templates`, `notifications`, `notification_deliveries`, `articles`, `faqs`, `audit_logs` (immutable), `rate_limits`
    - Atomic `SECURITY DEFINER` RPCs (`SET search_path = public, internal, pg_temp`):
      - `public.consume_rate_limit(p_key, p_limit, p_window_seconds)` (`service_role` only)
      - `public.claim_first_super_admin(...)` (`service_role` only, serializes & locks bootstrap)
      - `public.book_appointment_atomic(...)` (`service_role` only, inserts/links patient + appointment + status history inside one transaction)
+     - `public.book_public_appointment_atomic(...)` (`service_role` only, creates a new patient chart and appointment atomically; never reuses a chart by phone number)
      - `public.reschedule_appointment_atomic(...)`
      - `public.cancel_appointment_atomic(...)`
      - `public.create_invoice_atomic(...)`
@@ -50,6 +51,7 @@ The single authoritative schema lives in `supabase/migrations/`:
 6. **`202612050006_grants_and_rls_policies.sql`** — Revokes default `PUBLIC`/`anon`/`authenticated` access, grants minimum table/column/function privileges, enables `FORCE ROW LEVEL SECURITY` on every table, and installs recursion-free `internal.*` helpers + role/ownership policies.
 7. **`202612050007_storage_buckets_and_rls.sql`** — Creates 5 private Storage buckets (10 MiB limit, PDF/JPEG/PNG/WEBP only) and installs strict `storage.objects` RLS policies.
 8. **`202612050008_atomic_patient_portal_registration.sql`** — Creates profile, patient record, patient-profile link, baseline medical-history row, explicit portal-access consent and patient role in one transaction. Execution is restricted to `service_role`; it never attaches a new account to an existing patient solely by phone number.
+9. **`202612050009_public_booking_patient_isolation.sql`** — Creates a new patient chart in the same transaction as each anonymous public appointment booking, and passes that explicit patient ID into the existing atomic appointment workflow. Public visitors cannot attach appointments to existing charts based only on phone number.
 
 ---
 
@@ -58,7 +60,7 @@ The single authoritative schema lives in `supabase/migrations/`:
 ### Public & Booking Endpoints (Rate-Limited, `no-store`)
 - `GET /api/public/clinic` — Published branches, verified settings metadata, active specialties, services, clinicians, published articles/FAQs, and approved public insurers.
 - `GET /api/public/availability?doctorId=...&date=YYYY-MM-DD` — Real-time doctor schedule slots minus holidays, leaves, and active bookings.
-- `POST /api/public/appointments` — Online appointment booking via `book_appointment_atomic` RPC with unique reference code (`PRM-YYYY-XXXX`).
+- `POST /api/public/appointments` — Online appointment booking via `book_public_appointment_atomic` RPC; creates a new isolated patient chart and a unique appointment reference (`PRM-YYYY-XXXXX`).
 - `GET/POST /api/public/appointments/lookup` — Reference-code + phone verification lookup and notice-window online cancellation.
 - `POST /api/public/international-enquiry` — International Patient Desk enquiry intake.
 

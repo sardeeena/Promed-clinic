@@ -76,25 +76,20 @@ export async function POST(req: NextRequest) {
     const normPhone = normalizePhoneNumber(data.phone);
     const cleanEmail = data.email?.trim().toLowerCase() || null;
 
-    const { data: rpcResult, error: rpcErr } = await admin.rpc('book_appointment_atomic', {
+    const { data: rpcResult, error: rpcErr } = await admin.rpc('book_public_appointment_atomic', {
       p_branch_id: doctor.branch_id,
       p_doctor_id: doctor.id,
       p_specialty_id: doctor.specialty_id,
       p_appointment_date: data.appointmentDate,
       p_start_time: matchingSlot.startTime,
       p_end_time: matchingSlot.endTime,
-      p_source_code: 'online',
-      p_status: 'confirmed',
-      p_patient_id: null,
       p_patient_name: data.patientName.trim(),
       p_phone: data.phone.trim(),
       p_phone_normalized: normPhone,
       p_email: cleanEmail,
       p_preferred_language: data.preferredLanguage,
       p_reason_for_visit: data.reasonForVisit?.trim() || null,
-      p_notes: data.isInternational ? 'Booked via online international patient flow' : null,
-      p_created_by: null,
-      p_enforce_schedule: true,
+      p_is_international: Boolean(data.isInternational),
     });
 
     if (rpcErr || !rpcResult) {
@@ -114,13 +109,6 @@ export async function POST(req: NextRequest) {
       patientId: string;
       status: string;
     };
-
-    if (data.isInternational) {
-      await admin
-        .from('patients')
-        .update({ is_international: true })
-        .eq('id', booked.patientId);
-    }
 
     const { data: patRow } = await admin
       .from('patients')

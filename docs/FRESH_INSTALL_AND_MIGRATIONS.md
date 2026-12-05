@@ -29,7 +29,7 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
    bun run test
    bun run build
    ```
-   (`bun run test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0008` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
+   (`bun run test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0009` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
 2. **Apply Schema to a Dedicated Supabase Project (only after explicit approval and a verified backup)**:
    ```bash
    supabase --version
@@ -61,10 +61,11 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 | `202612050002_clinic_scheduling_and_patients.sql` | Specialties, services, doctors, schedules/leaves/holidays, normalized patients, appointments + active unique slot index, waiting list |
 | `202612050003_emr_lab_and_attachments.sql` | Signed-immutable EMR encounters, amendments, diagnoses, prescriptions, lab orders/results, medical attachments, retention records |
 | `202612050004_insurance_and_finance.sql` | Insurers, plans, policies, eligibility checks, authorizations/GOP, piastre invoices/payments/refunds/expenses/closings, claims |
-| `202612050005_cms_notifications_audit_and_rpcs.sql` | International enquiries, notifications & deliveries, articles, FAQs, immutable `audit_logs`, `rate_limits`, 9 atomic RPCs |
+| `202612050005_cms_notifications_audit_and_rpcs.sql` | International enquiries, notifications & deliveries, articles, FAQs, immutable `audit_logs`, `rate_limits`, 9 atomic/service RPCs |
 | `202612050006_grants_and_rls_policies.sql` | Zero-default REVOKE baseline, minimal `GRANT` matrix, `FORCE ROW LEVEL SECURITY` on all 76 public tables, role/ownership policies |
 | `202612050007_storage_buckets_and_rls.sql` | 5 private Storage buckets (10 MiB, PDF/JPEG/PNG/WEBP) and strict `storage.objects` RLS |
 | `202612050008_atomic_patient_portal_registration.sql` | Transactional patient portal profile/patient/role/consent creation; prevents unverified phone-only linking to existing clinic records |
+| `202612050009_public_booking_patient_isolation.sql` | Creates a new patient record atomically for each public booking; prevents phone-only reuse of existing patient charts |
 
 ---
 
