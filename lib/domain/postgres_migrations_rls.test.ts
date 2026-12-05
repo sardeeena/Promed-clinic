@@ -44,7 +44,7 @@ async function createTestUser(
   );
 }
 
-test('Supabase PostgreSQL migrations 0001-0007 and seed install cleanly from scratch', async () => {
+test('Supabase PostgreSQL migrations 0001-0008 and seed install cleanly from scratch', async () => {
   const pg = await createMigratedPostgres();
 
   const tables = await pg.query<{ tablename: string; rowsecurity: boolean }>(
@@ -74,6 +74,79 @@ test('Supabase PostgreSQL migrations 0001-0007 and seed install cleanly from scr
   assert.equal(seedCounts.rows[0].perms, '28');
   assert.equal(seedCounts.rows[0].specs, '6');
   assert.equal(seedCounts.rows[0].docs, '6');
+
+  await pg.close();
+});
+
+test('patient portal registration RPC is atomic, creates the required patient link, and never claims an unverified legacy record', async () => {
+  const pg = await createMigratedPostgres();
+  const branchId = (await pg.query<{ id: string }>('SELECT id FROM public.branches LIMIT 1')).rows[0].id;
+  const profileId = '99999999-9999-4999-8999-999999999999';
+  const email = 'new.patient@example.test';
+  const phone = '+201001234567';
+  const normalizedPhone = '201001234567';
+
+  await pg.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [profileId, email]);
+
+  // A matching phone on an unlinked legacy record is not proof of identity.
+  const legacyPatientId = (
+    await pg.query<{ id: string }>(
+      `INSERT INTO public.patients (patient_number, branch_id, full_name, phone, phone_normalized)
+       VALUES ('PRM-P-LEGACY', $1, 'Legacy Patient', $2, $3) RETURNING id`,
+      [branchId, phone, normalizedPhone]
+    )
+  ).rows[0].id;
+
+  const registeredPatientId = (
+    await pg.query<{ register_patient_portal_account: string }>(
+      `SELECT public.register_patient_portal_account(
+        $1::uuid, $2::uuid, $3, $4, $5, $6, 'en', '203.0.113.10'::inet
+      )`,
+      [profileId, branchId, email, 'New Patient', phone, normalizedPhone]
+    )
+  ).rows[0].register_patient_portal_account;
+
+  assert.notEqual(registeredPatientId, legacyPatientId);
+  const patientLink = await pg.query<{ patient_id: string }>(
+    'SELECT patient_id FROM public.patient_profiles WHERE profile_id = $1',
+    [profileId]
+  );
+  assert.equal(patientLink.rows[0].patient_id, registeredPatientId);
+
+  const role = await pg.query<{ code: string }>(
+    `SELECT r.code FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id WHERE ur.profile_id = $1`,
+    [profileId]
+  );
+  assert.equal(role.rows[0].code, 'patient');
+
+  const consent = await pg.query<{ granted: boolean; consent_type: string }>(
+    'SELECT granted, consent_type FROM public.patient_consents WHERE patient_id = $1',
+    [registeredPatientId]
+  );
+  assert.equal(consent.rows.length, 1);
+  assert.equal(consent.rows[0].granted, true);
+  assert.equal(consent.rows[0].consent_type, 'portal_access');
+
+  const history = await pg.query<{ patient_id: string }>(
+    'SELECT patient_id FROM public.patient_medical_histories WHERE patient_id = $1',
+    [registeredPatientId]
+  );
+  assert.equal(history.rows.length, 1);
+
+  const unchangedLegacy = await pg.query<{ profile_id: string | null }>(
+    'SELECT profile_id FROM public.patients WHERE id = $1',
+    [legacyPatientId]
+  );
+  assert.equal(unchangedLegacy.rows[0].profile_id, null);
+
+  await assert.rejects(
+    pg.query(
+      `SELECT public.register_patient_portal_account(
+        $1::uuid, $2::uuid, $3, $4, $5, $6, 'en', '203.0.113.10'::inet
+      )`,
+      [profileId, branchId, email, 'New Patient', phone, normalizedPhone]
+    )
+  );
 
   await pg.close();
 });
