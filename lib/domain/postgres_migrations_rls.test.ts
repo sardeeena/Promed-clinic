@@ -149,6 +149,26 @@ test('public bookings never attach an unverified phone number to an existing pat
   );
   assert.equal(legacy.rows[0].full_name, 'Existing Chart');
 
+  const beforeFailedBooking = await pg.query<{ count: string }>(
+    'SELECT COUNT(*)::text AS count FROM public.patients WHERE phone_normalized = $1',
+    [normalizedPhone]
+  );
+  await assert.rejects(
+    pg.query(
+      `SELECT public.book_public_appointment_atomic(
+        $1::uuid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::uuid, $2::uuid,
+        '2027-01-02'::date, '13:00'::time, '13:30'::time,
+        'Failed Visitor', $3, $4, NULL, 'en', 'Invalid doctor test', FALSE
+      )`,
+      [branchId, doc.specialty_id, phone, normalizedPhone]
+    )
+  );
+  const afterFailedBooking = await pg.query<{ count: string }>(
+    'SELECT COUNT(*)::text AS count FROM public.patients WHERE phone_normalized = $1',
+    [normalizedPhone]
+  );
+  assert.equal(afterFailedBooking.rows[0].count, beforeFailedBooking.rows[0].count);
+
   const appointments = await pg.query<{ patient_id: string }>(
     `SELECT patient_id FROM public.appointments
      WHERE patient_id IN ($1, $2) ORDER BY created_at`,
