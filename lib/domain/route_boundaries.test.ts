@@ -26,10 +26,11 @@ test('public appointment lookup rejects wildcard references and hashes phone-bas
   assert.equal(normalizePublicAppointmentReference('PRM-2027-_0001'), null);
   assert.equal(normalizePublicAppointmentReference('anything'), null);
 
-  const hash = hashLookupPhone('201001234567');
+  const hash = hashLookupPhone('201001234567', 'test-server-secret');
   assert.equal(hash.length, 64);
   assert.ok(!hash.includes('201001234567'));
-  assert.equal(hashLookupPhone('201001234567'), hash);
+  assert.equal(hashLookupPhone('201001234567', 'test-server-secret'), hash);
+  assert.notEqual(hashLookupPhone('201001234567', 'different-secret'), hash);
 });
 
 test('runtime codebase contains zero legacy SQLite or browser secret leakage', () => {
