@@ -17,8 +17,13 @@ jobs:
     timeout-minutes: 35
 
     steps:
-      - name: Checkout repository
+      - name: Checkout full history for legacy artifact audit
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Inspect historical SQLite database and WAL (metadata only)
+        run: python3 scripts/audit-legacy-sqlite.py 6c1cd3473e4c37fd5d0583f591e6c6944b288452
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
