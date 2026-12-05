@@ -1,28 +1,111 @@
-# Production Readiness, Security, Testing & Outstanding Issues Report — Promed Clinics
+# Promed Clinics — Production Readiness & Verification Status
 
-## 1. Completed Local Engineering & Security Verification (Phase 1–5)
-- [x] **Bilingual RTL/LTR & Approved Design Preserved**: Arabic (`ar`, RTL) default with instant English (`en`, LTR) toggle, official Promed Clinics logo (`PROMED_ASSETS.logoTight`), and `#441A8D`/`#650B96`/`#206EB6` visual palette across all 14 public routes, Patient Portal, and 9 Staff Portal modules.
-- [x] **Zero-Fabrication & Non-Blocking Config Safety**: Zero invented clinician profiles, zero unverified insurer claims, zero fabricated reviews/PHI. App boots cleanly without crashing (`loadPublicClinicBundle()` baseline notice) even prior to linking Supabase env vars.
-- [x] **Full SQLite Removal**: Removed `node:sqlite`, `lib/db/*`, `lib/auth/crypto.ts`, `lib/uploads.ts`, `promed_token`, `PROMED_ADMIN_PASSCODE`, and empty legacy SQLite files (verified empty of patient/clinical/staff records prior to deletion).
-- [x] **Authoritative Supabase PostgreSQL Schema (`0001`–`0007`)**: 62 public tables, UUID keys, `idx_appointments_unique_active_slot`, signed-EMR immutability triggers, financial/audit immutability triggers, 9 `SECURITY DEFINER` atomic RPCs, and explicit `GRANT` + `FORCE ROW LEVEL SECURITY` verified locally via `@electric-sql/pglite`.
-- [x] **Supabase Auth + `@supabase/ssr` + TOTP MFA**: HttpOnly cookie sessions via `middleware.ts`, DB-backed `custom_access_token_hook`, AAL2 enforcement on enrolled staff MFA, one-time locked `claim_first_super_admin`, and password reset/callback routes.
-- [x] **Private Storage Security (`0007`)**: 5 private buckets (`public = false`, 10 MiB, magic-byte MIME validation, SHA-256 checksums, RBAC + category-enforced `/api/attachments/[id]` streaming + `storage.objects` RLS).
-- [x] **Live Integrations & Realtime**: Honest Nodemailer SMTP (`not_configured` until `SMTP_HOST`/`SMTP_FROM` set), Meta WhatsApp Cloud API (`WHATSAPP_CLOUD_API_TOKEN`/`WHATSAPP_PHONE_NUMBER_ID`), and reception-scoped Supabase Realtime updates (`appointments`, `waiting_list_entries`).
-- [x] **CI/CD Automation**: Added `.github/workflows/ci.yml` and serialized reviewer-gated `.github/workflows/deploy-migrations.yml`.
+**Audit baseline:** Supabase migration commit and subsequent CI investigation.  
+**Status:** Phase 5 checkpoint is **not approved**. No live Promed Supabase deployment is verified.
 
----
+This report supersedes earlier completion claims where those claims are not supported by reproducible repository evidence or current GitHub Actions results.
 
-## 2. Automated Verification Summary (Local PGlite & Domain Suite)
-*(Exact latest command results executed during Phase 4/5 verification prior to remote approval gate)*:
-- `npm test` (`lib/domain/*.test.ts`): Verifies fresh installation of `202612050001`–`202612050007` + `seed.sql` on PGlite PostgreSQL 17, 62+ RLS-enabled tables, 5 private Storage buckets, atomic double-booking/reschedule/cancel RPCs, Super Admin bootstrap lock, signed EMR immutability, piastre financial arithmetic & guards, insurance eligibility/claims transitions, RBAC + PostgreSQL `GRANT` + RLS + `storage.objects` role isolation, magic-byte attachment validation, and zero legacy SQLite/client-secret boundary checks.
-- `npm run typecheck`, `npm run lint`, `npm run build`, and headless Chromium Playwright inspection (`/` AR/EN, `/appointments`, `/doctors`, `/insurance`, `/portal/login`, `/patient-portal`).
+## 1. Repository state confirmed
 
----
+- Supabase migration implementation and seven SQL migration files are present on `main`.
+- The repository contains a Bun lockfile (`bun.lock`), not an npm lockfile.
+- Source code includes Supabase Auth/SSR, PostgreSQL access and private Storage integration.
+- `.env.example` documents application, Supabase, SMTP and WhatsApp configuration.
+- A dedicated Promed Supabase project has not been provisioned or verified through the connected Supabase account.
+- No remote Promed migrations, Storage buckets, Auth settings or production data have been verified.
 
-## 3. Outstanding Issues & Mandatory Gates Before Live Patient Data (Phase 6–8)
-These items intentionally remain open pending explicit Phase 5 Checkpoint approval and clinic leadership input:
-1. **Remote Supabase Project Provisioning (Phase 6)**: Dedicated Supabase project (`promed-clinics`) has NOT yet been provisioned or linked; live `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` must be configured in Staging first, followed by remote execution of `deploy-migrations.yml`, `seed.sql`, and `internal.custom_access_token_hook` registration.
-2. **Staging End-to-End Integration, PITR & Restoration Drill (Phase 7)**: Verify live Supabase Auth cookies, TOTP MFA enrollment/verification, Realtime WebSocket subscriptions, Storage `createSignedUrl` downloads, and perform a documented **DB PITR + Private Storage** cross-restoration drill on Staging before go-live.
-3. **Egypt PDPL Legal & Data Residency Sign-Off**: Select approved nearest Supabase region at creation time, execute DPA with Supabase/subprocessors, obtain Egyptian legal/Privacy Officer sign-off on patient electronic consent & retention policies (`SECURITY_AND_PRIVACY.md` §5).
-4. **Clinic Master Data Confirmation**: In `/portal` → **Admin, CMS & Audit**, confirm Hurghada contact phones, email, address, hours, tariff schedule, verified clinician profiles/licenses, and signed insurance contracts (`publicly_listed = true` only when active).
-5. **Notification Credentials (Optional)**: Configure `SMTP_*` and `WHATSAPP_*` secrets for live outbound Email/WhatsApp confirmations.
+## 2. CI failure investigation
+
+The first GitHub Actions run failed during dependency setup because the workflow configured npm caching and ran `npm ci`, while the repository had only `bun.lock`. The failure occurred before TypeScript, lint, PGlite tests or production build. Therefore that run provides no pass/fail evidence for those later checks.
+
+The repair branch switches CI and migration preflight to Bun with frozen-lockfile installation and adds a reproducible Playwright route smoke suite. The actual result must be read from the new GitHub Actions run; editing workflow files alone is not proof of success.
+
+## 3. Confirmed source defect
+
+The insurance integration test inserted `name_en` and `name_ar` into `public.insurance_providers`. The migration defines `name` as the provider's required display-name column, and the insurance API reads that field. The fixture is corrected to use `name`. No bilingual database-column change is implied.
+
+## 4. Verification requirements
+
+The following must be green on the repair pull request before Phase 5 can pass:
+
+- [ ] Frozen Bun lockfile installation.
+- [ ] Static secret and legacy-artifact guard.
+- [ ] TypeScript typecheck.
+- [ ] ESLint.
+- [ ] Full domain and PGlite migration/RLS tests.
+- [ ] Next.js production build.
+- [ ] Production-server startup.
+- [ ] Playwright route smoke checks for public pages, insurance, patient portal and staff login.
+- [ ] Review of all workflow logs, not only combined status.
+
+Playwright smoke checks verify route responses, non-empty bodies and uncaught page errors. They do not replace authenticated role-isolation, patient-data access, Storage policy or live integration tests.
+
+## 5. PostgreSQL version consistency
+
+The PGlite test dependency is on the PostgreSQL 17 line. The previous Supabase local configuration specified major version 15. The repair branch aligns the local Supabase database major version to 17 so the local migration target and PGlite integration environment are not knowingly divergent. Confirm the actual hosted Supabase PostgreSQL major version again when provisioning the dedicated project.
+
+## 6. Historical SQLite repository exposure — unresolved
+
+The initial Git commit includes:
+
+- `data/promed.db`
+- `data/promed.db-shm`
+- `data/promed.db-wal`
+
+They are absent from the current working tree, but remain reachable through Git history unless history is rewritten. A previous report asserted that these files contained no patient, staff or clinical records. This audit has not independently inspected the binary contents, so that assertion must not be treated as verified.
+
+Required before production:
+
+1. Inspect the original database and WAL/SHM files in an isolated, access-controlled environment.
+2. Record only table names, row counts and sensitivity classifications; do not disclose personal or medical values in reports.
+3. If sensitive data or credentials were present, assess exposure and rotate affected secrets.
+4. If required, coordinate a Git-history purge, communicate the rewrite to collaborators and verify all refs/tags and cached artifacts.
+5. Confirm the files remain excluded by `.gitignore`.
+
+Making a repository private or deleting files in a later commit does not erase historical copies.
+
+## 7. Supabase provisioning and live deployment — not started
+
+The dedicated Promed project must be created independently from all other business projects. Before connecting it:
+
+- Verify organization, project reference, URL and region.
+- Review migration diff and migration history.
+- Verify PostgreSQL grants and RLS policies.
+- Verify private Storage policies.
+- Verify Auth redirect URLs, MFA and first-admin bootstrap.
+- Establish database and independent Storage backup/restore procedures.
+- Obtain the required privacy/legal review for health data and international hosting.
+
+No real patient data may be introduced before these checks and a restoration drill have passed.
+
+## 8. Environment variables
+
+See `.env.example` and `FRESH_INSTALL_AND_MIGRATIONS.md`.
+
+Application runtime values include:
+
+- `APP_URL`
+- `NEXT_PUBLIC_APP_URL`
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY` (server-only)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- `WHATSAPP_CLOUD_API_TOKEN`
+- `WHATSAPP_PHONE_NUMBER_ID`
+- `GEMINI_API_KEY` (optional)
+
+GitHub migration deployment secrets are configured separately in GitHub Actions environments:
+
+- `SUPABASE_ACCESS_TOKEN`
+- `SUPABASE_DB_PASSWORD`
+- `SUPABASE_PROJECT_REF`
+
+Never commit real credentials or use another application's Supabase keys.
+
+## 9. Current decision
+
+**Phase 5 checkpoint: BLOCKED pending a successful repair-branch CI run and historical SQLite artifact assessment.**
+
+**Remote deployment: NOT AUTHORIZED / NOT PERFORMED.**
+
+Do not describe Promed Clinics as production-ready until verification items are supported by actual test logs and the dedicated remote project has passed staging acceptance.
