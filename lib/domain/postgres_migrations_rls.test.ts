@@ -53,7 +53,7 @@ test('Supabase PostgreSQL migrations 0001-0007 and seed install cleanly from scr
      WHERE schemaname = 'public'
      ORDER BY tablename`
   );
-  assert.ok(tables.rows.length >= 60, `Expected >= 60 public tables, got ${tables.rows.length}`);
+  assert.equal(tables.rows.length, 76, `The authoritative migrations must create exactly 76 public tables; got ${tables.rows.length}`);
   const withoutRls = tables.rows.filter((t) => !t.rowsecurity).map((t) => t.tablename);
   assert.deepEqual(withoutRls, [], `All public tables must enable RLS; missing on: ${withoutRls.join(', ')}`);
 

@@ -11,7 +11,7 @@
 
 ---
 
-## 2. Authoritative PostgreSQL Schema (62 Public Tables + 9 Atomic RPCs)
+## 2. Authoritative PostgreSQL Schema (76 Public Tables + 9 Atomic RPCs)
 The single authoritative schema lives in `supabase/migrations/`:
 
 1. **`202612050001_extensions_and_core_rbac.sql`** (12 tables + token hook):
