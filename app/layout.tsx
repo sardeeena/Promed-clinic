@@ -1,28 +1,11 @@
 import type { Metadata } from 'next';
-import { Cairo, Plus_Jakarta_Sans, IBM_Plex_Mono } from 'next/font/google';
+import '@fontsource-variable/cairo';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/ibm-plex-mono/600.css';
 import './globals.css';
 import { AppProviders } from '@/components/AppProviders';
-
-const cairo = Cairo({
-  subsets: ['arabic', 'latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-cairo',
-  display: 'swap',
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-jakarta',
-  display: 'swap',
-});
-
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-mono',
-  display: 'swap',
-});
 
 export const metadata: Metadata = {
   title: {
@@ -51,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="ar"
       dir="rtl"
-      className={`${cairo.variable} ${jakarta.variable} ${ibmPlexMono.variable}`}
+      className="promed-fonts"
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-white text-[#0F172A] antialiased" suppressHydrationWarning>
