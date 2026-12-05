@@ -86,6 +86,7 @@ export default function PatientPortalPage() {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [portalTermsAccepted, setPortalTermsAccepted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -153,7 +154,7 @@ export default function PatientPortalPage() {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fullName, phone, email, password, preferredLanguage: locale }),
+        body: JSON.stringify({ fullName, phone, email, password, preferredLanguage: locale, portalTermsAccepted }),
       });
       const body = await res.json();
       if (!res.ok) {
@@ -384,7 +385,7 @@ export default function PatientPortalPage() {
                   <input
                     type="tel"
                     required
-                    placeholder={locale === 'ar' ? 'رقم الهاتف المسجل بالعيادة' : 'Registered Phone Number'}
+                    placeholder={locale === 'ar' ? 'رقم الهاتف' : 'Phone Number'}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
@@ -406,9 +407,28 @@ export default function PatientPortalPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
                   />
+                  <label className="flex items-start gap-2 text-xs leading-5 text-slate-600">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={portalTermsAccepted}
+                      onChange={(e) => setPortalTermsAccepted(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      {locale === 'ar' ? 'أوافق على شروط بوابة المريض وسياسة الخصوصية.' : 'I agree to the Patient Portal Terms and Privacy Policy.'}{' '}
+                      <Link href="/terms" className="font-semibold text-[#441A8D] underline">{locale === 'ar' ? 'الشروط' : 'Terms'}</Link>{' · '}
+                      <Link href="/privacy" className="font-semibold text-[#441A8D] underline">{locale === 'ar' ? 'الخصوصية' : 'Privacy'}</Link>
+                    </span>
+                  </label>
+                  <p className="text-xs text-slate-500">
+                    {locale === 'ar'
+                      ? 'إنشاء الحساب لا يربطه تلقائياً بسجل طبي سابق. يرجى التواصل مع الاستقبال للتحقق من الهوية وربط السجلات عند الحاجة.'
+                      : 'Creating an account does not automatically link it to an existing clinic record. Contact reception to verify your identity and link records if needed.'}
+                  </p>
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || !portalTermsAccepted}
                     className="w-full rounded-full bg-[#206EB6] hover:bg-[#195a96] text-white font-bold text-sm py-2.5 cursor-pointer"
                   >
                     {locale === 'ar' ? 'إنشاء وتفعيل الحساب' : 'Create Patient Account'}
