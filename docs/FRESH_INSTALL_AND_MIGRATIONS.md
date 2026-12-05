@@ -69,15 +69,14 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 
 ## 4. Legacy SQLite Inspection & Data Migration Policy
 
-The initial Git commit contains historical SQLite artifacts: `data/promed.db`, `data/promed.db-shm` and `data/promed.db-wal`. A previous project report stated that a non-destructive inspection found zero patient/staff/clinical records and only configuration seed rows. That statement has **not been independently re-verified from the historical binary artifacts in this audit** and must not be treated as a verified security finding.
+The initial Git commit contains historical SQLite artifacts: `data/promed.db`, `data/promed.db-shm` and `data/promed.db-wal`. CI has now read the original database together with its WAL/SHM sidecars and counted 47 tables. It found zero rows in the patient, user, appointment, encounter, diagnosis, prescription, laboratory, invoice, payment, claim, medical-attachment and audit-log table categories. Populated configuration/catalog rows included 6 doctors and 36 doctor schedules; these entries are unverified and must not be published as approved clinic master data.
 
 The current working tree ignores the `data/` directory and SQLite database/WAL/SHM files. This does not remove the historical Git objects. Before production approval:
 
-1. Inspect the original database and WAL/SHM files in an isolated, access-controlled environment.
-2. Record only table names, row counts and sensitivity classifications; do not disclose patient or staff values.
-3. If sensitive data or credentials were present, assess exposure and rotate affected secrets.
-4. If required, coordinate a Git-history purge with repository collaborators, then verify branches, tags and other refs.
-5. Keep test data and any future genuine clinic records separate.
+1. Manually verify the six doctor catalog rows and 36 schedules with clinic leadership.
+2. If any populated configuration values contain personal data or credentials, assess exposure and rotate affected secrets.
+3. Decide with collaborators whether to purge the historical database blobs as defense-in-depth; coordinate and verify any history rewrite.
+4. Keep test data and future genuine clinic records separate.
 
 If a genuine legacy export is later approved for migration, use a separate controlled import procedure. Never import the historical repository database by default.
 
