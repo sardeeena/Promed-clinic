@@ -26,7 +26,6 @@ export function AppointmentsPageView({
     endTime: string;
     status: string;
     doctorId: string;
-    patientName: string;
     doctorEn: string;
     doctorAr: string;
     specialtyEn: string;
