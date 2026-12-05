@@ -20,6 +20,7 @@ const RegisterPatientSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
+    const auditIp = ip === 'unknown' ? null : ip;
     const allowed = await consumeRateLimit({
       key: `reg_patient:${ip}`,
       limit: 10,
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest) {
         p_phone: cleanPhone,
         p_phone_normalized: normPhone,
         p_preferred_language: parsed.data.preferredLanguage,
-        p_ip_address: ip,
+        p_ip_address: auditIp,
       }
     );
 
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
       entityType: 'patient',
       entityId: patientId,
       summary: 'Patient portal account registered with explicit portal terms acceptance.',
-      ipAddress: ip,
+      ipAddress: auditIp,
     });
 
     return jsonNoStore({
