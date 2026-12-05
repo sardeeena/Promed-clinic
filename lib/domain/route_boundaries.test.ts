@@ -39,13 +39,14 @@ test('runtime codebase contains zero legacy SQLite or browser secret leakage', (
   }
 });
 
-test('all 7 ordered Supabase migrations and 25 Next.js API routes exist', () => {
+test('all 8 ordered Supabase migrations and 25 Next.js API routes exist', () => {
   const root = process.cwd();
   const migrations = fs
     .readdirSync(path.join(root, 'supabase/migrations'))
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(migrations.length, 7);
+  assert.equal(migrations.length, 8);
+  assert.ok(migrations.some((name) => name === '202612050008_atomic_patient_portal_registration.sql'));
 
   const expectedRoutes = [
     'app/api/attachments/route.ts',
