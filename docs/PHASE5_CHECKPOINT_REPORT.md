@@ -11,12 +11,16 @@
 - Supabase local PostgreSQL major version is aligned with the PGlite PostgreSQL 17 test environment.
 - `.env.example` and setup documentation are refreshed and keep privileged keys server-side.
 
+## Historical SQLite metadata audit — completed
+
+The CI audit successfully inspected the initial SQLite database with its WAL/SHM sidecars. It counted 47 tables and found zero rows in potentially sensitive patient/staff/clinical/financial table categories. Configuration/catalog rows included six doctors and 36 schedules; those identities and schedules remain unverified and must not be published without clinic confirmation.
+
 ## Still requires evidence
 
 - Successful GitHub Actions run on the repair pull request.
 - Review of all test logs and any follow-up failures.
-- Independent inspection of the historical SQLite database/WAL/SHM objects.
-- Coordinated Git-history purge if sensitive information is found.
+- Manual clinic confirmation of the six historical doctor records and 36 schedules before any public display.
+- Decide whether to purge the now-count-audited SQLite Git blobs as defense-in-depth.
 - Dedicated Promed Supabase project provisioning and staging verification.
 
 No remote Supabase deployment or real patient-data migration is included in this checkpoint.
