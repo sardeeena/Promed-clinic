@@ -6,6 +6,7 @@ import { getDoctorAvailableSlots, normalizePhoneNumber } from '@/lib/domain/book
 import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 import { dispatchNotification, renderNotificationTemplate } from '@/lib/notifications';
+import { hashLookupPhone } from '@/lib/domain/public-lookup';
 
 const PublicBookingSchema = z.object({
   specialtyId: z.string().uuid(),
@@ -74,6 +75,17 @@ export async function POST(req: NextRequest) {
     }
 
     const normPhone = normalizePhoneNumber(data.phone);
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
+    }
+    const phoneAllowed = await consumeRateLimit({
+      key: `book_phone:${hashLookupPhone(normPhone)}`,
+      limit: 5,
+      windowSeconds: 60,
+    });
+    if (!phoneAllowed) {
+      return jsonNoStore({ error: 'Too many booking attempts for this phone number. Please wait a minute.' }, { status: 429 });
+    }
     const cleanEmail = data.email?.trim().toLowerCase() || null;
 
     const { data: rpcResult, error: rpcErr } = await admin.rpc('book_public_appointment_atomic', {
