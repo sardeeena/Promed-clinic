@@ -62,7 +62,7 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 | `202612050003_emr_lab_and_attachments.sql` | Signed-immutable EMR encounters, amendments, diagnoses, prescriptions, lab orders/results, medical attachments, retention records |
 | `202612050004_insurance_and_finance.sql` | Insurers, plans, policies, eligibility checks, authorizations/GOP, piastre invoices/payments/refunds/expenses/closings, claims |
 | `202612050005_cms_notifications_audit_and_rpcs.sql` | International enquiries, notifications & deliveries, articles, FAQs, immutable `audit_logs`, `rate_limits`, 9 atomic RPCs |
-| `202612050006_grants_and_rls_policies.sql` | Zero-default REVOKE baseline, minimal `GRANT` matrix, `FORCE ROW LEVEL SECURITY` on all 62 tables, role/ownership policies |
+| `202612050006_grants_and_rls_policies.sql` | Zero-default REVOKE baseline, minimal `GRANT` matrix, `FORCE ROW LEVEL SECURITY` on all 76 public tables, role/ownership policies |
 | `202612050007_storage_buckets_and_rls.sql` | 5 private Storage buckets (10 MiB, PDF/JPEG/PNG/WEBP) and strict `storage.objects` RLS |
 
 ---
@@ -86,7 +86,7 @@ If a genuine legacy export is later approved for migration, use a separate contr
 
 The repository contains `bun.lock`, not `package-lock.json`. GitHub Actions therefore installs Bun and runs `bun install --frozen-lockfile`. Do not configure npm dependency caching or run `npm ci` unless an npm lockfile is intentionally added and maintained.
 
-CI runs locked dependency installation, static security checks, TypeScript, ESLint, the domain/PGlite PostgreSQL migration and RLS tests, the Next.js production build, then a local production-server Playwright smoke test.
+CI runs locked dependency installation, static security checks, TypeScript, ESLint, the domain/PGlite PostgreSQL migration and RLS tests, the Next.js production build, then a local production-server Playwright smoke test. The post-merge run for `cf9fdf056e0692aea4b16f92a68f69e6b515749d` completed successfully on 2026-12-05: [GitHub Actions run 47583303832](https://github.com/sardeeena/Promed-clinic/actions/runs/47583303832).
 
 The Playwright smoke suite checks route responses and uncaught page errors for the homepage, appointments, doctors, insurance, patient portal and staff login. It is not a substitute for authenticated role-isolation tests, complete clinical workflow acceptance or live integration tests.
 
