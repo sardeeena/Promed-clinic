@@ -46,6 +46,8 @@ The PGlite test dependency is on the PostgreSQL 17 line. The previous Supabase l
 
 ## 6. Historical SQLite repository exposure — unresolved
 
+The CI metadata-only audit successfully opened the original database together with its WAL/SHM sidecars and counted 47 tables. It found zero rows in the potentially sensitive table-name categories, including patients, users, appointments, encounters, diagnoses, prescriptions, lab orders, invoices, payments, claims, medical attachments and audit logs. Populated configuration/catalog tables included organizations (1), branches (1), roles (7), permissions (28), role_permissions (88), clinic_settings (14), specialties (6), services (6), doctors (6), doctor_schedules (36), FAQs (4), articles (3), financial_categories (7) and notification_templates (5). The six doctor records and their schedules are not verified clinic master data and must be confirmed before public display.
+
 The initial Git commit includes:
 
 - `data/promed.db`
