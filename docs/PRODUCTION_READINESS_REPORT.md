@@ -1,7 +1,7 @@
 # Promed Clinics — Production Readiness & Verification Status
 
 **Audit baseline:** Supabase migration commit and subsequent CI investigation.  
-**Status:** Phase 5 checkpoint is **not approved**. No live Promed Supabase deployment is verified.
+**Status:** The repair PR is merged and post-merge CI is green. Phase 5 and production remain **not approved** because historical SQLite artifact review, clinic master-data confirmation, dedicated Supabase provisioning and live staging acceptance remain outstanding.
 
 This report supersedes earlier completion claims where those claims are not supported by reproducible repository evidence or current GitHub Actions results.
 
@@ -18,7 +18,7 @@ This report supersedes earlier completion claims where those claims are not supp
 
 The first GitHub Actions run failed during dependency setup because the workflow configured npm caching and ran `npm ci`, while the repository had only `bun.lock`. The failure occurred before TypeScript, lint, PGlite tests or production build. Therefore that run provides no pass/fail evidence for those later checks.
 
-The repair branch switches CI and migration preflight to Bun with frozen-lockfile installation and adds a reproducible Playwright route smoke suite. The actual result must be read from the new GitHub Actions run; editing workflow files alone is not proof of success.
+The repair branch switches CI and migration preflight to Bun with frozen-lockfile installation and adds a reproducible Playwright route smoke suite. The repair PR #1 was merged as `cf9fdf056e0692aea4b16f92a68f69e6b515749d`. Its post-merge push run completed successfully: [GitHub Actions run 47583303832](https://github.com/sardeeena/Promed-clinic/actions/runs/47583303832). All job steps passed, including Playwright browser smoke checks.
 
 ## 3. Confirmed source defect
 
@@ -26,17 +26,17 @@ The insurance integration test inserted `name_en` and `name_ar` into `public.ins
 
 ## 4. Verification requirements
 
-The following must be green on the repair pull request before Phase 5 can pass:
+The following CI checks are now green on the merged `main` commit (run 47583303832):
 
-- [ ] Frozen Bun lockfile installation.
-- [ ] Static secret and legacy-artifact guard.
-- [ ] TypeScript typecheck.
-- [ ] ESLint.
-- [ ] Full domain and PGlite migration/RLS tests.
-- [ ] Next.js production build.
-- [ ] Production-server startup.
-- [ ] Playwright route smoke checks for public pages, insurance, patient portal and staff login.
-- [ ] Review of all workflow logs, not only combined status.
+- [x] Frozen Bun lockfile installation.
+- [x] Static secret and legacy-artifact guard.
+- [x] TypeScript typecheck.
+- [x] ESLint.
+- [x] Full domain and PGlite migration/RLS tests.
+- [x] Next.js production build.
+- [x] Production-server startup.
+- [x] Playwright route smoke checks for public pages, insurance, patient portal and staff login.
+- [x] Reviewed the post-merge job step summaries; all steps completed successfully.
 
 Playwright smoke checks verify route responses, non-empty bodies and uncaught page errors. They do not replace authenticated role-isolation, patient-data access, Storage policy or live integration tests.
 
@@ -106,7 +106,7 @@ Never commit real credentials or use another application's Supabase keys.
 
 ## 9. Current decision
 
-**Phase 5 checkpoint: BLOCKED pending a successful repair-branch CI run and historical SQLite artifact assessment.**
+**Phase 5 checkpoint: BLOCKED only on remaining non-CI gates, including historical SQLite artifact assessment, clinic master-data confirmation, dedicated Promed Supabase provisioning, live Auth/RLS/Storage verification, backup/restore drill, privacy/legal review and staging acceptance. The merged CI repair is green.**
 
 **Remote deployment: NOT AUTHORIZED / NOT PERFORMED.**
 
