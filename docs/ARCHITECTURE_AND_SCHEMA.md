@@ -3,7 +3,7 @@
 ## 1. Environment & Technology Stack
 - **Framework**: Next.js 15+ (App Router, React 19, TypeScript strict mode)
 - **Styling & Animation**: Tailwind CSS v4, `motion/react`, `lucide-react`, `Cairo` + `Plus Jakarta Sans` + `IBM Plex Mono` fonts
-- **Database**: **Supabase PostgreSQL 17+** (`supabase/migrations/202612050001`–`0007` + `supabase/seed.sql`), using UUID primary keys, strict foreign keys, partial unique booking constraint (`idx_appointments_unique_active_slot`), immutable audit/financial/signed-EMR triggers, atomic `PL/pgSQL` transaction RPCs, and explicit `GRANT` + Row Level Security (RLS) policies on every table.
+- **Database**: **Supabase PostgreSQL 17+** (`supabase/migrations/202612050001`–`0008` + `supabase/seed.sql`), using UUID primary keys, strict foreign keys, partial unique booking constraint (`idx_appointments_unique_active_slot`), immutable audit/financial/signed-EMR triggers, atomic `PL/pgSQL` transaction RPCs, and explicit `GRANT` + Row Level Security (RLS) policies on every table.
 - **Authentication & SSR Session Management**: **Supabase Auth** (`@supabase/ssr`, Next.js 15 `middleware.ts`) with HttpOnly cookies, DB-backed RBAC claims via `internal.custom_access_token_hook`, native TOTP MFA (`aal1` → `aal2` enforcement on staff/admin routes), and one-time cryptographically locked Super Admin bootstrap (`public.claim_first_super_admin`).
 - **File Storage**: **Supabase Private Storage** (5 private buckets: `medical-records`, `prescriptions`, `lab-reports`, `insurance-docs`, `clinical-attachments`), magic-byte signature validation, SHA-256 checksums, `storage.objects` RLS, and short-lived server-minted signed URLs (`createSignedUrl`) / streamed RBAC-guarded downloads via `/api/attachments/[id]`.
 - **Notifications & Realtime**: **Nodemailer** SMTP relay (`SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM`), **Meta WhatsApp Cloud API** (`WHATSAPP_CLOUD_API_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID`), and **Supabase Realtime** filtered operationally (`appointments` and `waiting_list_entries` in Reception without broadcasting clinical notes/PHI).
@@ -49,6 +49,7 @@ The single authoritative schema lives in `supabase/migrations/`:
      - `public.close_daily_cash_atomic(...)`
 6. **`202612050006_grants_and_rls_policies.sql`** — Revokes default `PUBLIC`/`anon`/`authenticated` access, grants minimum table/column/function privileges, enables `FORCE ROW LEVEL SECURITY` on every table, and installs recursion-free `internal.*` helpers + role/ownership policies.
 7. **`202612050007_storage_buckets_and_rls.sql`** — Creates 5 private Storage buckets (10 MiB limit, PDF/JPEG/PNG/WEBP only) and installs strict `storage.objects` RLS policies.
+8. **`202612050008_atomic_patient_portal_registration.sql`** — Creates profile, patient record, patient-profile link, baseline medical-history row, explicit portal-access consent and patient role in one transaction. Execution is restricted to `service_role`; it never attaches a new account to an existing patient solely by phone number.
 
 ---
 
@@ -65,7 +66,7 @@ The single authoritative schema lives in `supabase/migrations/`:
 - `GET /api/auth/status` — Returns `{ configured, authenticated, requiresMfa, aal, bootstrapAvailable, user }`.
 - `POST /api/auth/bootstrap` — One-time initial `super_admin` creation (locked permanently after first use).
 - `POST /api/auth/login` — Rate-limited email/password login via Supabase Auth; enforces active profile and MFA challenge state.
-- `POST /api/auth/register-patient` — Creates verified patient auth account and links/creates `patients` record.
+- `POST /api/auth/register-patient` — Creates patient Auth identity and transactionally creates its linked patient records after explicit portal terms acceptance; does not auto-link a legacy patient record by phone number.
 - `POST/GET /api/auth/mfa` — Lists, enrolls, verifies (`aal1 -> aal2`), or removes TOTP MFA factors.
 - `GET /api/auth/callback` — Exchanges Supabase PKCE `code` / password recovery links safely.
 - `POST /api/auth/logout` — Signs out Supabase session and clears SSR auth cookies.
