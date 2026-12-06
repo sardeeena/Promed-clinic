@@ -1,24 +1,24 @@
 # Promed Clinics — Production Readiness & Verification Status
 
-**Audit baseline:** Supabase migration commit and subsequent CI investigation.  
-**Status:** The repair PR is merged and post-merge CI is green. Phase 5 and production remain **not approved** because historical SQLite artifact review, clinic master-data confirmation, dedicated Supabase provisioning and live staging acceptance remain outstanding.
+**Audit baseline:** `main` after PRs #1–#6.  
+**Status:** Repository CI fixes and the latest code-hardening PRs are merged. PR #5's CI passed, and post-merge `main` run [47585433137](https://github.com/sardeeena/Promed-clinic/actions/runs/47585433137) also passed all steps. Phase 5 and production remain **not approved** because the dedicated remote database, legal/clinic approvals, backup restoration and live staging acceptance are not complete.
 
 This report supersedes earlier completion claims where those claims are not supported by reproducible repository evidence or current GitHub Actions results.
 
 ## 1. Repository state confirmed
 
-- Supabase migration implementation and seven SQL migration files are present on `main`.
+- Supabase migration implementation and nine SQL migration files are present on `main` (migrations 0001–0009), defining 76 public tables.
 - The repository contains a Bun lockfile (`bun.lock`), not an npm lockfile.
 - Source code includes Supabase Auth/SSR, PostgreSQL access and private Storage integration.
 - `.env.example` documents application, Supabase, SMTP and WhatsApp configuration.
-- A dedicated Promed Supabase project has not been provisioned or verified through the connected Supabase account.
-- No remote Promed migrations, Storage buckets, Auth settings or production data have been verified.
+- The connected Supabase account currently lists no dedicated Promed project. The GitHub Supabase Preview check refers to a project reference not present in that connected project list and reports preview branches disabled; that reference has not been accessed or verified.
+- No remote Promed migrations, Storage buckets, Auth settings, backups or production data have been verified.
 
 ## 2. CI failure investigation
 
 The first GitHub Actions run failed during dependency setup because the workflow configured npm caching and ran `npm ci`, while the repository had only `bun.lock`. The failure occurred before TypeScript, lint, PGlite tests or production build. Therefore that run provides no pass/fail evidence for those later checks.
 
-The repair branch switches CI and migration preflight to Bun with frozen-lockfile installation and adds a reproducible Playwright route smoke suite. The repair PR #1 was merged as `cf9fdf056e0692aea4b16f92a68f69e6b515749d`. Its post-merge push run completed successfully: [GitHub Actions run 47583303832](https://github.com/sardeeena/Promed-clinic/actions/runs/47583303832). All job steps passed, including Playwright browser smoke checks.
+The repair PR #1 was merged as `cf9fdf056e0692aea4b16f92a68f69e6b515749d`; its post-merge run [47583303832](https://github.com/sardeeena/Promed-clinic/actions/runs/47583303832) passed. Subsequent PRs corrected the 76-table inventory, made patient registration and public booking transactional and identity-safe, hardened private attachment uploads and public appointment lookup, and replaced build-time Google font downloads with self-hosted font packages. PR #5 passed its complete CI run [47585233587](https://github.com/sardeeena/Promed-clinic/actions/runs/47585233587) and was merged. Its post-merge `main` run [47585433137](https://github.com/sardeeena/Promed-clinic/actions/runs/47585433137) completed successfully, including Playwright browser smoke checks.
 
 ## 3. Confirmed source defect
 
@@ -26,7 +26,7 @@ The insurance integration test inserted `name_en` and `name_ar` into `public.ins
 
 ## 4. Verification requirements
 
-The following CI checks are now green on the merged `main` commit (run 47583303832):
+The following checks passed on PR #5's final commit and its post-merge `main` run (47585433137):
 
 - [x] Frozen Bun lockfile installation.
 - [x] Static secret and legacy-artifact guard.
@@ -40,11 +40,22 @@ The following CI checks are now green on the merged `main` commit (run 475833038
 
 Playwright smoke checks verify route responses, non-empty bodies and uncaught page errors. They do not replace authenticated role-isolation, patient-data access, Storage policy or live integration tests.
 
-## 5. PostgreSQL version consistency
+## 5. Code and database integrity fixes now merged
+
+- The authoritative migration inventory is nine ordered migrations creating exactly 76 public tables; the migration test asserts the exact count.
+- Patient portal registration now creates the Auth-linked profile, patient chart, patient-profile link, patient role, medical-history shell and portal-access consent in one database transaction. Public self-registration cannot attach to a legacy chart using phone-number equality alone.
+- Public appointment booking creates a new patient chart in the same transaction as the appointment. A failed booking rolls the patient insert back; a phone number cannot cause an anonymous visitor to book into another patient's chart.
+- Private attachment uploads enforce file-size/MIME, role/category, branch and related-record ownership checks; incomplete metadata writes trigger cleanup/soft deletion.
+- Public appointment lookup uses strict reference syntax, exact equality, keyed HMAC phone-rate limits and a minimized response that omits patient name and reason for visit.
+- Cairo, Plus Jakarta Sans and IBM Plex Mono are now self-hosted through locked Fontsource dependencies, avoiding build-time Google Fonts network requests while preserving the font families.
+
+These are source/CI verifications only. They do not prove live Supabase policies, Auth configuration or Storage behavior until a dedicated staging project is provisioned and tested.
+
+## 6. PostgreSQL version consistency
 
 The PGlite test dependency is on the PostgreSQL 17 line. The previous Supabase local configuration specified major version 15. The repair branch aligns the local Supabase database major version to 17 so the local migration target and PGlite integration environment are not knowingly divergent. Confirm the actual hosted Supabase PostgreSQL major version again when provisioning the dedicated project.
 
-## 6. Historical SQLite repository exposure — unresolved
+## 7. Historical SQLite repository exposure — unresolved
 
 The CI metadata-only audit successfully opened the original database together with its WAL/SHM sidecars and counted 47 tables. It found zero rows in the potentially sensitive table-name categories, including patients, users, appointments, encounters, diagnoses, prescriptions, lab orders, invoices, payments, claims, medical attachments and audit logs. Populated configuration/catalog tables included organizations (1), branches (1), roles (7), permissions (28), role_permissions (88), clinic_settings (14), specialties (6), services (6), doctors (6), doctor_schedules (36), FAQs (4), articles (3), financial_categories (7) and notification_templates (5). The six doctor records and their schedules are not verified clinic master data and must be confirmed before public display.
 
@@ -66,7 +77,7 @@ Required before production:
 
 Making a repository private or deleting files in a later commit does not erase historical copies.
 
-## 7. Supabase provisioning and live deployment — not started
+## 8. Supabase provisioning and live deployment — not started
 
 The dedicated Promed project must be created independently from all other business projects. Before connecting it:
 
@@ -80,7 +91,7 @@ The dedicated Promed project must be created independently from all other busine
 
 No real patient data may be introduced before these checks and a restoration drill have passed.
 
-## 8. Environment variables
+## 9. Environment variables
 
 See `.env.example` and `FRESH_INSTALL_AND_MIGRATIONS.md`.
 
@@ -104,10 +115,10 @@ GitHub migration deployment secrets are configured separately in GitHub Actions 
 
 Never commit real credentials or use another application's Supabase keys.
 
-## 9. Current decision
+## 10. Current decision
 
-**Phase 5 checkpoint: BLOCKED only on remaining non-CI gates, including historical SQLite artifact assessment, clinic master-data confirmation, dedicated Promed Supabase provisioning, live Auth/RLS/Storage verification, backup/restore drill, privacy/legal review and staging acceptance. The merged CI repair is green.**
+**Phase 5 checkpoint: BLOCKED on the remaining non-CI gates: manual review of historical clinic master data, dedicated Promed Supabase provisioning, live Auth/RLS/Storage verification, email verification/SMTP setup, legal review of health-data and international-transfer notices, database and independent Storage backup/restore drills, and staging acceptance. PR #5 CI and post-merge `main` CI are green.**
 
 **Remote deployment: NOT AUTHORIZED / NOT PERFORMED.**
 
-Do not describe Promed Clinics as production-ready until verification items are supported by actual test logs and the dedicated remote project has passed staging acceptance.
+Do not describe Promed Clinics as production-ready until these gates are supported by actual test logs and the dedicated remote project has passed staging acceptance. The patient-registration endpoint currently creates Auth users with `email_confirm: true`; implement and verify an actual email/OTP confirmation flow before real patient portal use. The current terms/privacy pages and portal-access checkbox are not a substitute for clinic/legal approval of health-data processing, retention, disclosure and international-transfer notices. The sample `promedclinics.com` domain in configuration remains unconfirmed and must not be used until ownership and redirect URLs are verified.
