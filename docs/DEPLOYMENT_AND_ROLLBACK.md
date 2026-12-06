@@ -3,10 +3,10 @@
 ## 1. GitHub Branching & CI/CD Gates (`.github/workflows/`)
 - **Continuous Integration (`ci.yml`)**: Runs automatically on pull requests and branch pushes with Node.js 22:
   1. Legacy & Secret Guard (blocks `node:sqlite`, `promed_token`, `PROMED_ADMIN_PASSCODE`, or `SUPABASE_SECRET_KEY` in client components).
-  2. TypeScript check (`npm run typecheck`).
-  3. ESLint (`npm run lint`).
-  4. Full local PGlite PostgreSQL + RLS + atomic RPC + domain test suite (`npm test`).
-  5. Next.js production build (`npm run build`).
+  2. TypeScript check (`bun run typecheck`).
+  3. ESLint (`bun run lint`).
+  4. Full local PGlite PostgreSQL + RLS + atomic RPC + domain test suite (`bun run test`).
+  5. Next.js production build (`bun run build`).
 - **Controlled Remote Migration Workflow (`deploy-migrations.yml`)**:
   - **Manual `workflow_dispatch` only** — never executes automatically against staging or production from unreviewed branches.
   - Serialized via `concurrency: { group: supabase-migrations-${environment}, cancel-in-progress: false }` so concurrent jobs cannot race on `supabase db push`.
@@ -23,7 +23,7 @@
    - `APP_URL`, `NEXT_PUBLIC_APP_URL`
    - Optional: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `WHATSAPP_CLOUD_API_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`
 3. Run `deploy-migrations.yml` against `staging` first, execute `supabase/seed.sql`, register `internal.custom_access_token_hook`, and run full RLS/Storage/Auth smoke tests before `production`.
-4. Deploy Next.js production container (`npm run build && npm run start` on port `3000`).
+4. Deploy Next.js production container (`bun run build && bun run start` on port `3000`).
 
 ---
 
