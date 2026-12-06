@@ -68,6 +68,19 @@ CREATE TABLE IF NOT EXISTS storage.objects (
   UNIQUE (bucket_id, name)
 );
 
+-- Test fixture mirrors the five private bucket declarations in supabase/config.toml.
+-- Hosted bucket provisioning is performed by Supabase CLI config sync, not migrations.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES
+  ('medical-records', 'medical-records', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+  ('prescriptions', 'prescriptions', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+  ('lab-reports', 'lab-reports', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+  ('insurance-docs', 'insurance-docs', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+  ('clinical-attachments', 'clinical-attachments', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+
+-- RLS is platform-managed and already enabled on Supabase storage.objects.
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+
 CREATE OR REPLACE FUNCTION storage.foldername(name TEXT)
 RETURNS TEXT[]
 LANGUAGE sql
