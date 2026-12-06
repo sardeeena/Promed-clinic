@@ -11,9 +11,8 @@ export interface PublicBookingDoctor {
 export function isPubliclyBookableDoctor(
   doctor: PublicBookingDoctor | null | undefined
 ): boolean {
-  if (!doctor) return false;
   return (
-    doctor.is_active === true &&
+    doctor?.is_active === true &&
     doctor.is_verified_profile === true &&
     doctor.is_publicly_listed === true
   );

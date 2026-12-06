@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Valid doctorId UUID is required' }, { status: 400 });
     }
 
-    if (!hasSupabasePublicConfig() || !hasSupabaseServerConfig()) {
+    if (!hasSupabasePublicConfig()) {
       return NextResponse.json(
         { error: 'Live appointment availability is temporarily unavailable. Please try again later.' },
         { status: 503 }
@@ -47,7 +47,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Doctor not found or inactive' }, { status: 404 });
     }
 
-    const slots = await getDoctorAvailableSlots(getSupabaseAdminClient(), doctorId, dateParam);
+    const slotClient = hasSupabaseServerConfig() ? getSupabaseAdminClient() : supabase;
+    const slots = await getDoctorAvailableSlots(slotClient, doctorId, dateParam);
     return NextResponse.json({ doctorId, date: dateParam, timezone: 'Africa/Cairo', slots });
   } catch (err) {
     return handleApiError(err, 'Unable to check availability');

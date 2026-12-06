@@ -497,6 +497,14 @@ async function runIdempotentSeed(): Promise<boolean> {
     admin.from('services').select('id', { count: 'exact', head: true }).eq('is_active', true),
     admin.from('clinic_schedules').select('id', { count: 'exact', head: true }),
     admin.from('roles').select('id', { count: 'exact', head: true }),
+    admin.from('permissions').select('id', { count: 'exact', head: true }),
+    admin.from('role_permissions').select('role_id', { count: 'exact', head: true }),
+    admin.from('system_settings').select('key', { count: 'exact', head: true }),
+    admin.from('doctor_specialties').select('doctor_id', { count: 'exact', head: true }),
+    admin.from('financial_categories').select('id', { count: 'exact', head: true }),
+    admin.from('notification_templates').select('id', { count: 'exact', head: true }),
+    admin.from('articles').select('id', { count: 'exact', head: true }),
+    admin.from('faqs').select('id', { count: 'exact', head: true }),
     admin.from('booking_sources').select('code', { count: 'exact', head: true }),
     admin.from('appointment_types').select('id', { count: 'exact', head: true }),
   ]);
@@ -511,6 +519,14 @@ async function runIdempotentSeed(): Promise<boolean> {
     { count: serviceCount },
     { count: clinicScheduleCount },
     { count: roleCount },
+    { count: permissionCount },
+    { count: rolePermissionCount },
+    { count: systemSettingCount },
+    { count: doctorSpecialtyCount },
+    { count: financialCategoryCount },
+    { count: notificationTemplateCount },
+    { count: articleCount },
+    { count: faqCount },
     { count: bookingSourceCount },
     { count: apptTypeCount },
   ] = countResults;
@@ -522,6 +538,14 @@ async function runIdempotentSeed(): Promise<boolean> {
     (serviceCount ?? 0) > 0 &&
     (clinicScheduleCount ?? 0) > 0 &&
     (roleCount ?? 0) >= 7 &&
+    (permissionCount ?? 0) > 0 &&
+    (rolePermissionCount ?? 0) > 0 &&
+    (systemSettingCount ?? 0) > 0 &&
+    (doctorSpecialtyCount ?? 0) > 0 &&
+    (financialCategoryCount ?? 0) > 0 &&
+    (notificationTemplateCount ?? 0) > 0 &&
+    (articleCount ?? 0) > 0 &&
+    (faqCount ?? 0) > 0 &&
     (bookingSourceCount ?? 0) > 0 &&
     (apptTypeCount ?? 0) > 0
   ) {
@@ -786,8 +810,12 @@ async function runIdempotentSeed(): Promise<boolean> {
     admin.from('services').select('id', { count: 'exact', head: true }).eq('is_active', true),
     admin.from('clinic_schedules').select('id', { count: 'exact', head: true }),
     admin.from('roles').select('id', { count: 'exact', head: true }),
-    admin.from('booking_sources').select('code', { count: 'exact', head: true }),
-    admin.from('appointment_types').select('id', { count: 'exact', head: true }),
+    admin.from('permissions').select('id', { count: 'exact', head: true }),
+    admin.from('role_permissions').select('role_id', { count: 'exact', head: true }),
+    admin.from('system_settings').select('key', { count: 'exact', head: true }),
+    admin.from('doctor_specialties').select('doctor_id', { count: 'exact', head: true }),
+    admin.from('financial_categories').select('id', { count: 'exact', head: true }),
+    admin.from('notification_templates').select('id', { count: 'exact', head: true }),
     admin.from('articles').select('id', { count: 'exact', head: true }),
     admin.from('faqs').select('id', { count: 'exact', head: true }),
   ]);
@@ -802,7 +830,15 @@ async function runIdempotentSeed(): Promise<boolean> {
     (finalChecks[6].count ?? 0) === 0 ||
     (finalChecks[7].count ?? 0) === 0 ||
     (finalChecks[8].count ?? 0) === 0 ||
-    (finalChecks[9].count ?? 0) === 0
+    (finalChecks[9].count ?? 0) === 0 ||
+    (finalChecks[10].count ?? 0) === 0 ||
+    (finalChecks[11].count ?? 0) === 0 ||
+    (finalChecks[12].count ?? 0) === 0 ||
+    (finalChecks[13].count ?? 0) === 0 ||
+    (finalChecks[14].count ?? 0) === 0 ||
+    (finalChecks[15].count ?? 0) === 0 ||
+    (finalChecks[16].count ?? 0) === 0 ||
+    (finalChecks[17].count ?? 0) === 0
   ) {
     throw new Error('Baseline catalog seeding finished with an incomplete catalog; refusing to mark it verified.');
   }
