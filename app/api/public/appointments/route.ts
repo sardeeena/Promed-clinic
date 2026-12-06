@@ -83,6 +83,8 @@ export async function POST(req: NextRequest) {
         .eq('id', data.doctorId)
         .eq('specialty_id', data.specialtyId)
         .eq('is_active', true)
+        .eq('is_verified_profile', true)
+        .eq('is_publicly_listed', true)
         .maybeSingle());
     }
 

@@ -716,7 +716,7 @@ async function runIdempotentSeed(): Promise<boolean> {
     );
   }
 
-  // 8. Doctor Specialty links & Default Weekly Shifts (Sat-Thu 10:00-18:00 Egypt Time)
+  // 8. Doctor Specialty links. Doctor schedules must be explicitly configured by clinic staff.
   const { data: allDoctors, error: allDoctorsError } = await admin
     .from('doctors')
     .select('id, specialty_id')
