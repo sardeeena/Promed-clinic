@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, Download, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, Bell, Download, ShieldCheck, Users } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
+import { DirectionalChevron, INTERACTIVE_ITEM_CLASS } from '@/components/InteractiveCard';
 
 interface TemplateRow {
   id: string;
@@ -142,10 +143,13 @@ export function NotificationsModule() {
                     messageBody: prev.language === 'ar' ? tpl.body_ar : tpl.body_en,
                   }))
                 }
-                className="w-full text-start p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                className={`group w-full text-start p-3 flex items-center justify-between gap-2 ${INTERACTIVE_ITEM_CLASS}`}
               >
-                <p className="font-mono font-bold text-[#441A8D]">{tpl.code}</p>
-                <p className="text-slate-600 truncate">{locale === 'ar' ? tpl.body_ar : tpl.body_en}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono font-bold text-[#441A8D]">{tpl.code}</p>
+                  <p className="text-slate-600 truncate">{locale === 'ar' ? tpl.body_ar : tpl.body_en}</p>
+                </div>
+                <DirectionalChevron locale={locale} className="w-4 h-4 text-[#441A8D] shrink-0" />
               </button>
             ))}
           </div>
@@ -156,8 +160,10 @@ export function NotificationsModule() {
           {logs.map((l) => (
             <div key={l.id} className="rounded-xl border border-slate-200 p-3 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono font-bold">
-                  {l.channel} → {l.recipient}
+                <span className="font-mono font-bold inline-flex items-center gap-1.5" dir="ltr">
+                  <span>{l.channel}</span>
+                  <ArrowRight className="w-3 h-3 text-[#441A8D]" aria-hidden="true" />
+                  <span>{l.recipient}</span>
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded font-bold ${

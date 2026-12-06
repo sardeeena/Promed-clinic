@@ -1,8 +1,11 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getSupabaseAdminClient } from '@/lib/supabase/admin';
+import { ensureBaselineCatalogSeeded } from '@/lib/supabase/bootstrap-catalog';
+import { hasSupabaseServerConfig } from '@/lib/supabase/config';
 import { createSupabaseAnonClient } from '@/lib/supabase/server';
 import { getDoctorAvailableSlots, normalizePhoneNumber } from '@/lib/domain/booking';
+import { createPreviewAppointment } from '@/lib/preview-booking-store';
 import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 import { dispatchNotification, renderNotificationTemplate } from '@/lib/notifications';
@@ -23,6 +26,51 @@ const PublicBookingSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const parsed = PublicBookingSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore(
+        { error: 'Invalid booking input', issues: parsed.error.issues },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const normPhone = normalizePhoneNumber(data.phone);
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
+    }
+
+    if (!hasSupabaseServerConfig()) {
+      const created = createPreviewAppointment({
+        specialtyId: data.specialtyId,
+        doctorId: data.doctorId,
+        appointmentDate: data.appointmentDate,
+        startTime: data.startTime,
+        patientName: data.patientName,
+        phoneNormalized: normPhone,
+      });
+      if (!created.ok) {
+        return jsonNoStore({ error: created.error }, { status: created.status });
+      }
+      return jsonNoStore(
+        {
+          referenceCode: created.record.referenceCode,
+          patientNumber: '',
+          appointmentDate: created.record.appointmentDate,
+          startTime: created.record.startTime,
+          endTime: created.record.endTime,
+          status: 'confirmed',
+          doctorNameEn: created.record.doctorEn,
+          doctorNameAr: created.record.doctorAr,
+          specialtyEn: created.record.specialtyEn,
+          specialtyAr: created.record.specialtyAr,
+          notificationStatus: 'not_configured',
+          previewMode: true,
+        },
+        { status: 201 }
+      );
+    }
+
     const ip = getClientIp(req);
     const allowed = await consumeRateLimit({
       key: `book:${ip}`,
@@ -36,27 +84,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const parsed = PublicBookingSchema.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) {
-      return jsonNoStore(
-        { error: 'Invalid booking input', issues: parsed.error.issues },
-        { status: 400 }
-      );
-    }
+    await ensureBaselineCatalogSeeded();
 
-    const data = parsed.data;
     const anon = createSupabaseAnonClient();
     const admin = getSupabaseAdminClient();
 
-    const { data: doctor } = await anon
+    let { data: doctor } = await anon
       .from('doctors')
-      .select(
-        'id, branch_id, specialty_id, display_name_en, display_name_ar, is_active, specialties!inner(name_en, name_ar)'
-      )
+      .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active')
       .eq('id', data.doctorId)
       .eq('specialty_id', data.specialtyId)
       .eq('is_active', true)
       .maybeSingle();
+
+    if (!doctor) {
+      await ensureBaselineCatalogSeeded({ forceCheck: true });
+      ({ data: doctor } = await anon
+        .from('doctors')
+        .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active')
+        .eq('id', data.doctorId)
+        .eq('specialty_id', data.specialtyId)
+        .eq('is_active', true)
+        .maybeSingle());
+    }
 
     if (!doctor) {
       return jsonNoStore(
@@ -65,7 +115,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slots = await getDoctorAvailableSlots(anon, doctor.id, data.appointmentDate);
+    const { data: specRow } = await anon
+      .from('specialties')
+      .select('name_en, name_ar')
+      .eq('id', doctor.specialty_id)
+      .maybeSingle();
+
+    const slots = await getDoctorAvailableSlots(admin, doctor.id, data.appointmentDate);
     const matchingSlot = slots.find((s) => s.startTime === data.startTime);
     if (!matchingSlot || !matchingSlot.available) {
       return jsonNoStore(
@@ -74,10 +130,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const normPhone = normalizePhoneNumber(data.phone);
-    if (!normPhone || normPhone.length < 7) {
-      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
-    }
     const phoneAllowed = await consumeRateLimit({
       key: `book_phone:${hashLookupPhone(normPhone)}`,
       limit: 5,
@@ -129,7 +181,7 @@ export async function POST(req: NextRequest) {
       .eq('id', booked.patientId)
       .maybeSingle();
 
-    const spec = doctor.specialties as unknown as { name_en: string; name_ar: string };
+    const spec = specRow ?? { name_en: '', name_ar: '' };
 
     await recordAuditLog({
       userEmail: cleanEmail || data.phone.trim(),

@@ -22,8 +22,12 @@ import {
 } from 'lucide-react';
 import { useI18n } from './AppProviders';
 import { PublicShell } from './PublicShell';
-import { SpecialtyIcon } from './SpecialtyIcon';
 import { AppointmentBookingWidget } from './AppointmentBookingWidget';
+import {
+  DirectionalArrow,
+  INTERACTIVE_CARD_CLASS,
+  SpecialtyCard,
+} from './InteractiveCard';
 import { PROMED_ASSETS } from '@/lib/tokens';
 import type { PublicClinicBundle } from '@/lib/public-data';
 
@@ -66,15 +70,15 @@ export function HomePageClient({ data }: { data: PublicClinicBundle }) {
               <div className="w-24 h-1 rounded-full bg-[#650B96]" aria-hidden="true" />
 
               {/* 2-Column Specialty Highlights matching reference */}
-              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 pt-1">
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-1">
                 {data.specialties.slice(0, 6).map((sp) => (
                   <li key={sp.id}>
                     <Link
                       href={`/specialties/${sp.slug}`}
-                      className="inline-flex items-center gap-2 text-sm sm:text-[15px] font-semibold text-[#0F172A] hover:text-[#441A8D] transition-colors"
+                      className="group inline-flex items-center gap-2 rounded-lg px-2 py-1.5 -mx-2 text-sm sm:text-[15px] font-semibold text-[#0F172A] hover:text-[#441A8D] hover:bg-white/75 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
                     >
                       <CheckCircle2 className="w-4.5 h-4.5 text-[#650B96] shrink-0" />
-                      <span>{locale === 'ar' ? sp.name_ar : sp.name_en}</span>
+                      <span className="group-hover:underline underline-offset-4">{locale === 'ar' ? sp.name_ar : sp.name_en}</span>
                     </Link>
                   </li>
                 ))}
@@ -190,18 +194,13 @@ export function HomePageClient({ data }: { data: PublicClinicBundle }) {
             {/* Center 3x2 Specialty Cards */}
             <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-4">
               {data.specialties.slice(0, 6).map((sp) => (
-                <Link
+                <SpecialtyCard
                   key={sp.id}
-                  href={`/specialties/${sp.slug}`}
-                  className="group bg-white rounded-2xl p-4 sm:p-5 border border-[#ECE6F6] shadow-sm hover:shadow-md hover:border-[#650B96] transition-all flex flex-col items-center justify-center text-center min-h-[138px]"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-[#F4F1FA] group-hover:bg-[#441A8D] text-[#441A8D] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-                    <SpecialtyIcon iconKey={sp.icon_key} className="w-6 h-6" />
-                  </div>
-                  <h3 className="text-xs sm:text-sm font-bold text-[#0F172A] group-hover:text-[#441A8D] leading-snug">
-                    {locale === 'ar' ? sp.name_ar : sp.name_en}
-                  </h3>
-                </Link>
+                  specialty={sp}
+                  locale={locale}
+                  variant="compact"
+                  actionLabel={locale === 'ar' ? 'تفاصيل العيادة' : 'View Clinic'}
+                />
               ))}
             </div>
 
@@ -366,23 +365,26 @@ export function HomePageClient({ data }: { data: PublicClinicBundle }) {
                   <Link
                     key={art.id}
                     href={`/articles?slug=${art.slug}`}
-                    className="rounded-2xl border border-slate-200 p-5 hover:border-[#650B96] hover:shadow-sm transition-all flex flex-col justify-between gap-3 bg-white"
+                    className={`group ${INTERACTIVE_CARD_CLASS} p-5 flex flex-col justify-between gap-3`}
                   >
                     <div className="space-y-2">
                       <p className="text-xs text-[#206EB6] font-semibold">
                         {(locale === 'ar' ? art.specialty_name_ar : art.specialty_name_en) ||
                           (locale === 'ar' ? 'توعية صحية' : 'Health Education')}
                       </p>
-                      <h4 className="text-base font-bold text-[#0F172A] leading-snug">
+                      <h4 className="text-base font-bold text-[#0F172A] group-hover:text-[#441A8D] leading-snug transition-colors">
                         {locale === 'ar' ? art.title_ar : art.title_en}
                       </h4>
                       <p className="text-sm text-slate-600 line-clamp-2">
                         {locale === 'ar' ? art.summary_ar : art.summary_en}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-[#441A8D] inline-flex items-center gap-1">
+                    <span className="pt-2 border-t border-slate-100 text-xs font-bold text-[#441A8D] group-hover:text-[#650B96] inline-flex items-center justify-between gap-1">
                       <span>{locale === 'ar' ? 'اقرأ المزيد' : 'Read guidance'}</span>
-                      <ArrowIcon className="w-3.5 h-3.5" />
+                      <DirectionalArrow
+                        locale={locale}
+                        className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 motion-safe:group-hover:translate-x-0.5 rtl:motion-safe:group-hover:-translate-x-0.5"
+                      />
                     </span>
                   </Link>
                 ))}

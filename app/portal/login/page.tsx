@@ -9,6 +9,7 @@ import { useAuth, useI18n } from '@/components/AppProviders';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { hasSupabasePublicConfig } from '@/lib/supabase/config';
 import { PROMED_ASSETS } from '@/lib/tokens';
+import { ClinicBackLink } from '@/components/InteractiveCard';
 
 export default function PortalLoginPage() {
   const router = useRouter();
@@ -157,9 +158,12 @@ export default function PortalLoginPage() {
     <div className="min-h-screen bg-gradient-to-br from-[#FAF8FD] via-[#F2ECF9] to-[#E6DCF5] flex flex-col justify-center px-4 py-10">
       <div className="max-w-md w-full mx-auto space-y-5">
         <div className="flex items-center justify-between">
-          <Link href="/" className="text-xs font-bold text-[#441A8D] hover:underline">
-            {locale === 'ar' ? '← العودة لموقع العيادة' : '← Back to Public Website'}
-          </Link>
+          <ClinicBackLink
+            href="/"
+            locale={locale}
+            label={locale === 'ar' ? 'العودة لموقع العيادة' : 'Back to Public Website'}
+            className="text-xs"
+          />
           <button
             type="button"
             onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')}

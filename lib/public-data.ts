@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PublicContactSummary } from '@/components/PublicHeader';
 import { createSupabaseAnonClient } from './supabase/server';
-import { hasSupabasePublicConfig, isSupabaseConfigError } from './supabase/config';
+import { ensureBaselineCatalogSeeded } from './supabase/bootstrap-catalog';
+import { hasSupabasePublicConfig, hasSupabaseServerConfig, isSupabaseConfigError } from './supabase/config';
 
 export interface PublicClinicBundle {
   configPending?: boolean;
@@ -96,7 +97,7 @@ export interface PublicClinicBundle {
   }>;
 }
 
-const BASELINE_SPECIALTIES: PublicClinicBundle['specialties'] = [
+export const BASELINE_SPECIALTIES: PublicClinicBundle['specialties'] = [
   {
     id: '00000000-0000-4000-8000-000000000101',
     slug: 'obstetrics-gynecology',
@@ -171,6 +172,143 @@ const BASELINE_SPECIALTIES: PublicClinicBundle['specialties'] = [
   },
 ];
 
+// Baseline clinic duty slots matching supabase/seed.sql (zero fabricated practitioner names)
+export const BASELINE_DOCTORS: PublicClinicBundle['doctors'] = [
+  {
+    id: '00000000-0000-4000-8000-000000000201',
+    specialty_id: '00000000-0000-4000-8000-000000000101',
+    slug: '00000000-0000-4000-8000-000000000201',
+    display_name_en: 'OB/GYN Clinic — Duty Physician',
+    display_name_ar: 'عيادة أمراض النساء والتوليد — الطبيب المناوب',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'Obstetrics & Gynecology',
+    specialty_name_ar: 'عيادة أمراض النساء والتوليد',
+    specialty_slug: 'obstetrics-gynecology',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000202',
+    specialty_id: '00000000-0000-4000-8000-000000000102',
+    slug: '00000000-0000-4000-8000-000000000202',
+    display_name_en: 'ENT Clinic — Duty Physician',
+    display_name_ar: 'عيادة الأنف والأذن والحنجرة — الطبيب المناوب',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'ENT (Ear, Nose & Throat)',
+    specialty_name_ar: 'عيادة الأنف والأذن والحنجرة',
+    specialty_slug: 'ent',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000203',
+    specialty_id: '00000000-0000-4000-8000-000000000103',
+    slug: '00000000-0000-4000-8000-000000000203',
+    display_name_en: 'Internal Medicine Clinic — Duty Physician',
+    display_name_ar: 'عيادة أمراض الباطنة — الطبيب المناوب',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'Internal Medicine',
+    specialty_name_ar: 'عيادة أمراض الباطنة',
+    specialty_slug: 'internal-medicine',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000204',
+    specialty_id: '00000000-0000-4000-8000-000000000104',
+    slug: '00000000-0000-4000-8000-000000000204',
+    display_name_en: 'Pediatrics Clinic — Duty Physician',
+    display_name_ar: 'عيادة طب الأطفال — الطبيب المناوب',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'Pediatrics',
+    specialty_name_ar: 'عيادة طب الأطفال',
+    specialty_slug: 'pediatrics',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000205',
+    specialty_id: '00000000-0000-4000-8000-000000000105',
+    slug: '00000000-0000-4000-8000-000000000205',
+    display_name_en: 'Clinical Nutrition Clinic — Specialist',
+    display_name_ar: 'عيادة التغذية العلاجية — الأخصائي المناوب',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'Nutrition & Dietetics',
+    specialty_name_ar: 'عيادة التغذية العلاجية',
+    specialty_slug: 'nutrition-dietetics',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000206',
+    specialty_id: '00000000-0000-4000-8000-000000000106',
+    slug: '00000000-0000-4000-8000-000000000206',
+    display_name_en: 'Medical Laboratory — Diagnostic Desk',
+    display_name_ar: 'معمل التحاليل الطبية — الفحص المخبري',
+    title_en: null,
+    title_ar: null,
+    qualifications_en: null,
+    qualifications_ar: null,
+    languages_spoken: 'Arabic, English',
+    consultation_fee_piastres: 0,
+    slot_duration_minutes: 30,
+    is_verified_profile: false,
+    bio_en: 'Specialty clinic schedule active. Verified clinician credentials published upon clinic confirmation.',
+    bio_ar: 'العيادة التخصصية متاحة للحجز، ويتم اعتماد بيانات الطبيب فور تأكيدها من إدارة العيادة.',
+    specialty_name_en: 'Medical Laboratory Services',
+    specialty_name_ar: 'معمل التحاليل الطبية',
+    specialty_slug: 'laboratory-services',
+  },
+];
+
+// Saturday-Thursday 10:00-18:00 Egypt Time (matches supabase/seed.sql)
+export const BASELINE_DOCTOR_SCHEDULES: PublicClinicBundle['doctorSchedules'] = BASELINE_DOCTORS.flatMap((doc) =>
+  [0, 1, 2, 3, 4, 6].map((dayOfWeek) => ({
+    doctor_id: doc.id,
+    day_of_week: dayOfWeek,
+    start_time: '10:00',
+    end_time: '18:00',
+    break_start: null,
+    break_end: null,
+    slot_duration_minutes: 30,
+  }))
+);
+
 function buildUnconfiguredBaselineBundle(): PublicClinicBundle {
   return {
     configPending: true,
@@ -203,8 +341,8 @@ function buildUnconfiguredBaselineBundle(): PublicClinicBundle {
     },
     specialties: BASELINE_SPECIALTIES,
     services: [],
-    doctors: [],
-    doctorSchedules: [],
+    doctors: BASELINE_DOCTORS,
+    doctorSchedules: BASELINE_DOCTOR_SCHEDULES,
     approvedInsurers: [],
     articles: [],
     faqs: [],
@@ -240,7 +378,61 @@ export async function loadPublicClinicBundle(): Promise<PublicClinicBundle> {
     throw err;
   }
 
-  const [
+  const fetchBundleRows = () =>
+    Promise.all([
+      supabase
+        .from('system_settings')
+        .select('key, value, verification_status, description')
+        .eq('is_public', true),
+      supabase
+        .from('branches')
+        .select('id')
+        .eq('is_active', true)
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('specialties')
+        .select('id, slug, name_en, name_ar, short_desc_en, short_desc_ar, overview_en, overview_ar, icon_key, display_order')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true }),
+      supabase
+        .from('services')
+        .select('id, specialty_id, code, name_en, name_ar, default_price_piastres, currency, duration_minutes')
+        .eq('is_active', true)
+        .order('code', { ascending: true }),
+      supabase
+        .from('doctors')
+        .select(
+          'id, specialty_id, display_name_en, display_name_ar, title_en, title_ar, qualifications_en, qualifications_ar, languages_spoken, consultation_fee_piastres, slot_duration_minutes, is_verified_profile, bio_en, bio_ar'
+        )
+        .eq('is_active', true)
+        .eq('is_publicly_listed', true),
+      supabase
+        .from('doctor_schedules')
+        .select('doctor_id, day_of_week, start_time, end_time, break_start, break_end, slot_duration_minutes')
+        .eq('is_active', true)
+        .order('day_of_week', { ascending: true })
+        .order('start_time', { ascending: true }),
+      supabase
+        .from('insurance_providers')
+        .select('id, name, tpa_administrator, billing_mode')
+        .eq('approval_status', 'approved')
+        .eq('publicly_listed', true)
+        .order('name', { ascending: true }),
+      supabase
+        .from('articles')
+        .select('id, slug, specialty_id, title_en, title_ar, summary_en, summary_ar, content_en, content_ar, published_at, specialties(name_en, name_ar)')
+        .eq('is_published', true)
+        .order('published_at', { ascending: false }),
+      supabase
+        .from('faqs')
+        .select('id, category, question_en, question_ar, answer_en, answer_ar')
+        .eq('is_published', true)
+        .order('display_order', { ascending: true }),
+    ]);
+
+  let [
     { data: settingsRows, error: settingsErr },
     { data: branchRow },
     { data: specialties },
@@ -250,61 +442,34 @@ export async function loadPublicClinicBundle(): Promise<PublicClinicBundle> {
     { data: approvedInsurers },
     { data: articleRows },
     { data: faqs },
-  ] = await Promise.all([
-    supabase
-      .from('system_settings')
-      .select('key, value, verification_status, description')
-      .eq('is_public', true),
-    supabase
-      .from('branches')
-      .select('id')
-      .eq('is_active', true)
-      .order('created_at', { ascending: true })
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from('specialties')
-      .select('id, slug, name_en, name_ar, short_desc_en, short_desc_ar, overview_en, overview_ar, icon_key, display_order')
-      .eq('is_active', true)
-      .order('display_order', { ascending: true }),
-    supabase
-      .from('services')
-      .select('id, specialty_id, code, name_en, name_ar, default_price_piastres, currency, duration_minutes')
-      .eq('is_active', true)
-      .order('code', { ascending: true }),
-    supabase
-      .from('doctors')
-      .select(
-        'id, specialty_id, display_name_en, display_name_ar, title_en, title_ar, qualifications_en, qualifications_ar, languages_spoken, consultation_fee_piastres, slot_duration_minutes, is_verified_profile, bio_en, bio_ar, specialties!inner(name_en, name_ar, slug, display_order)'
-      )
-      .eq('is_active', true)
-      .eq('is_publicly_listed', true),
-    supabase
-      .from('doctor_schedules')
-      .select('doctor_id, day_of_week, start_time, end_time, break_start, break_end, slot_duration_minutes')
-      .eq('is_active', true)
-      .order('day_of_week', { ascending: true })
-      .order('start_time', { ascending: true }),
-    supabase
-      .from('insurance_providers')
-      .select('id, name, tpa_administrator, billing_mode')
-      .eq('approval_status', 'approved')
-      .eq('publicly_listed', true)
-      .order('name', { ascending: true }),
-    supabase
-      .from('articles')
-      .select('id, slug, specialty_id, title_en, title_ar, summary_en, summary_ar, content_en, content_ar, published_at, specialties(name_en, name_ar)')
-      .eq('is_published', true)
-      .order('published_at', { ascending: false }),
-    supabase
-      .from('faqs')
-      .select('id, category, question_en, question_ar, answer_en, answer_ar')
-      .eq('is_published', true)
-      .order('display_order', { ascending: true }),
-  ]);
+  ] = await fetchBundleRows();
 
   if (settingsErr) {
     return buildUnconfiguredBaselineBundle();
+  }
+
+  if (
+    hasSupabaseServerConfig() &&
+    (!branchRow || !specialties?.length || !doctorRows?.length || !doctorSchedules?.length)
+  ) {
+    const seeded = await ensureBaselineCatalogSeeded({ forceCheck: true });
+    if (seeded) {
+      [
+        { data: settingsRows, error: settingsErr },
+        { data: branchRow },
+        { data: specialties },
+        { data: services },
+        { data: doctorRows },
+        { data: doctorSchedules },
+        { data: approvedInsurers },
+        { data: articleRows },
+        { data: faqs },
+      ] = await fetchBundleRows();
+
+      if (settingsErr) {
+        return buildUnconfiguredBaselineBundle();
+      }
+    }
   }
 
   const settings: PublicClinicBundle['settings'] = {};
@@ -326,35 +491,35 @@ export async function loadPublicClinicBundle(): Promise<PublicClinicBundle> {
     addressAr: settings.address_ar?.value || 'شارع النصر، الغردقة، البحر الأحمر، مصر',
   };
 
+  const specById = new Map((specialties ?? []).map((s) => [s.id, s]));
+
   const doctors = (doctorRows ?? [])
-    .map((d) => {
-      const spec = d.specialties as unknown as {
-        name_en: string;
-        name_ar: string;
-        slug: string;
-        display_order: number;
-      };
-      return {
-        id: d.id,
-        specialty_id: d.specialty_id,
-        slug: d.id,
-        display_name_en: d.display_name_en,
-        display_name_ar: d.display_name_ar,
-        title_en: d.title_en,
-        title_ar: d.title_ar,
-        qualifications_en: d.qualifications_en,
-        qualifications_ar: d.qualifications_ar,
-        languages_spoken: d.languages_spoken,
-        consultation_fee_piastres: d.consultation_fee_piastres,
-        slot_duration_minutes: d.slot_duration_minutes,
-        is_verified_profile: Boolean(d.is_verified_profile),
-        bio_en: d.bio_en,
-        bio_ar: d.bio_ar,
-        specialty_name_en: spec.name_en,
-        specialty_name_ar: spec.name_ar,
-        specialty_slug: spec.slug,
-        _order: spec.display_order,
-      };
+    .flatMap((d) => {
+      const spec = specById.get(d.specialty_id);
+      if (!spec) return [];
+      return [
+        {
+          id: d.id,
+          specialty_id: d.specialty_id,
+          slug: d.id,
+          display_name_en: d.display_name_en,
+          display_name_ar: d.display_name_ar,
+          title_en: d.title_en,
+          title_ar: d.title_ar,
+          qualifications_en: d.qualifications_en,
+          qualifications_ar: d.qualifications_ar,
+          languages_spoken: d.languages_spoken,
+          consultation_fee_piastres: d.consultation_fee_piastres,
+          slot_duration_minutes: d.slot_duration_minutes,
+          is_verified_profile: Boolean(d.is_verified_profile),
+          bio_en: d.bio_en,
+          bio_ar: d.bio_ar,
+          specialty_name_en: spec.name_en,
+          specialty_name_ar: spec.name_ar,
+          specialty_slug: spec.slug,
+          _order: spec.display_order,
+        },
+      ];
     })
     .sort((a, b) => a._order - b._order)
     .map(({ _order, ...rest }) => rest);
@@ -382,6 +547,21 @@ export async function loadPublicClinicBundle(): Promise<PublicClinicBundle> {
     service_type: sv.code.startsWith('LAB-') ? 'lab_test' : 'consultation',
   }));
 
+  const hasLiveSpecialties = Boolean(specialties && specialties.length > 0);
+  const resolvedSpecialties = hasLiveSpecialties ? specialties! : BASELINE_SPECIALTIES;
+  const resolvedDoctors =
+    doctors.length > 0 || (branchRow && hasLiveSpecialties) ? doctors : BASELINE_DOCTORS;
+  const resolvedSchedules =
+    (doctorSchedules && doctorSchedules.length > 0) || (branchRow && doctors.length > 0)
+      ? (doctorSchedules ?? []).map((s) => ({
+          ...s,
+          start_time: String(s.start_time).slice(0, 5),
+          end_time: String(s.end_time).slice(0, 5),
+          break_start: s.break_start ? String(s.break_start).slice(0, 5) : null,
+          break_end: s.break_end ? String(s.break_end).slice(0, 5) : null,
+        }))
+      : BASELINE_DOCTOR_SCHEDULES;
+
   return {
     contact,
     whatsappNumber: settings.whatsapp_number?.value || '201025326395',
@@ -389,16 +569,10 @@ export async function loadPublicClinicBundle(): Promise<PublicClinicBundle> {
     workingHoursAr: settings.working_hours_ar?.value || '',
     branchId: branchRow?.id || '',
     settings,
-    specialties: specialties && specialties.length > 0 ? specialties : BASELINE_SPECIALTIES,
+    specialties: resolvedSpecialties,
     services: mappedServices,
-    doctors,
-    doctorSchedules: (doctorSchedules ?? []).map((s) => ({
-      ...s,
-      start_time: String(s.start_time).slice(0, 5),
-      end_time: String(s.end_time).slice(0, 5),
-      break_start: s.break_start ? String(s.break_start).slice(0, 5) : null,
-      break_end: s.break_end ? String(s.break_end).slice(0, 5) : null,
-    })),
+    doctors: resolvedDoctors,
+    doctorSchedules: resolvedSchedules,
     approvedInsurers: approvedInsurers ?? [],
     articles,
     faqs: faqs ?? [],

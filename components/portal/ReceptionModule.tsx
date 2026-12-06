@@ -218,7 +218,7 @@ export function ReceptionModule() {
           />
         </div>
         <p className="text-xs font-mono text-slate-500">
-          {range.from} → {range.to} ({appointments.length} {locale === 'ar' ? 'موعد' : 'appointments'})
+          {range.from} – {range.to} ({appointments.length} {locale === 'ar' ? 'موعد' : 'appointments'})
         </p>
       </div>
 

@@ -25,15 +25,33 @@ interface TimeSlot {
   reason?: string;
 }
 
-function getDefaultCairoDate(): string {
-  const now = new Date();
-  const fmt = new Intl.DateTimeFormat('en-CA', {
+function getCairoTodayIso(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Cairo',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  });
-  return fmt.format(now);
+  }).format(now);
+}
+
+function getDefaultCairoDate(now = new Date()): string {
+  const todayIso = getCairoTodayIso(now);
+  const cairoTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const cursor = new Date(Date.UTC(y, m - 1, d));
+  if (cairoTime >= '17:30' || cursor.getUTCDay() === 5) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  while (cursor.getUTCDay() === 5) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return cursor.toISOString().slice(0, 10);
 }
 
 export function AppointmentBookingWidget({
@@ -50,9 +68,18 @@ export function AppointmentBookingWidget({
   compact?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const [specialtyId, setSpecialtyId] = useState<string>(
-    initialSpecialtyId ?? specialties[0]?.id ?? ''
-  );
+  const resolvedInitialSpecialtyId = (() => {
+    if (initialSpecialtyId && specialties.some((s) => s.id === initialSpecialtyId)) {
+      return initialSpecialtyId;
+    }
+    if (initialDoctorId) {
+      const matchedDoc = doctors.find((d) => d.id === initialDoctorId);
+      if (matchedDoc) return matchedDoc.specialty_id;
+    }
+    return specialties[0]?.id ?? '';
+  })();
+
+  const [specialtyId, setSpecialtyId] = useState<string>(resolvedInitialSpecialtyId);
 
   const filteredDoctors = useMemo(
     () => doctors.filter((d) => d.specialty_id === specialtyId),
@@ -61,11 +88,16 @@ export function AppointmentBookingWidget({
 
   const [doctorId, setDoctorId] = useState<string>(() => {
     if (initialDoctorId) return initialDoctorId;
-    const firstForSpec = doctors.find((d) => d.specialty_id === (initialSpecialtyId ?? specialties[0]?.id));
+    const firstForSpec = doctors.find((d) => d.specialty_id === resolvedInitialSpecialtyId);
     return firstForSpec?.id ?? doctors[0]?.id ?? '';
   });
 
-  const [appointmentDate, setAppointmentDate] = useState<string>(getDefaultCairoDate);
+  const activeDoctorId = useMemo(() => {
+    if (filteredDoctors.some((d) => d.id === doctorId)) return doctorId;
+    return filteredDoctors[0]?.id ?? '';
+  }, [filteredDoctors, doctorId]);
+
+  const [appointmentDate, setAppointmentDate] = useState<string>(() => getDefaultCairoDate());
   const [slots, setSlots] = useState<TimeSlot[] | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string>('');
@@ -81,6 +113,7 @@ export function AppointmentBookingWidget({
     startTime: string;
     specialtyEn: string;
     specialtyAr: string;
+    previewMode?: boolean;
   } | null>(null);
 
   const handleSpecialtyChange = (newSpecId: string) => {
@@ -96,14 +129,14 @@ export function AppointmentBookingWidget({
     e.preventDefault();
     setErrorMsg(null);
     setConfirmation(null);
-    if (!doctorId || !appointmentDate) {
+    if (!activeDoctorId || !appointmentDate) {
       setErrorMsg(locale === 'ar' ? 'يرجى اختيار العيادة والتاريخ' : 'Please select a doctor and date.');
       return;
     }
     setLoadingSlots(true);
     try {
       const res = await fetch(
-        `/api/public/availability?doctorId=${encodeURIComponent(doctorId)}&date=${encodeURIComponent(appointmentDate)}`
+        `/api/public/availability?doctorId=${encodeURIComponent(activeDoctorId)}&date=${encodeURIComponent(appointmentDate)}`
       );
       const data = await res.json();
       if (!res.ok) {
@@ -134,7 +167,7 @@ export function AppointmentBookingWidget({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           specialtyId,
-          doctorId,
+          doctorId: activeDoctorId,
           appointmentDate,
           startTime: selectedTime,
           patientName,
@@ -189,6 +222,13 @@ export function AppointmentBookingWidget({
               {locale === 'ar' ? confirmation.specialtyAr : confirmation.specialtyEn} ·{' '}
               {confirmation.appointmentDate} · {confirmation.startTime}
             </p>
+            {confirmation.previewMode && (
+              <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {locale === 'ar'
+                  ? 'وضع المعاينة التجريبي: يرجى تأكيد الموعد مع الاستقبال على 01025326395 عند التشغيل الفعلي.'
+                  : 'Preview booking session: connect clinic database or call 010 25326395 to confirm live clinic scheduling.'}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -199,7 +239,7 @@ export function AppointmentBookingWidget({
                 setReason('');
                 setSelectedTime('');
               }}
-              className="mt-2 px-4 py-2 rounded-lg bg-[#441A8D] text-white text-xs font-semibold hover:bg-[#650B96] transition-colors cursor-pointer"
+              className="mt-2 min-h-[44px] px-4 py-2 rounded-lg bg-[#441A8D] text-white text-xs font-semibold hover:bg-[#650B96] transition-colors cursor-pointer"
             >
               {locale === 'ar' ? 'حجز موعد آخر' : 'Book Another Appointment'}
             </button>
@@ -216,7 +256,7 @@ export function AppointmentBookingWidget({
                   aria-label={t.bookingWidget.selectSpecialty}
                   value={specialtyId}
                   onChange={(e) => handleSpecialtyChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-[#650B96] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD1EE] bg-white px-3.5 py-2.5 text-sm text-slate-800 cursor-pointer hover:border-[#441A8D] focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] transition-colors"
                 >
                   {specialties.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -233,19 +273,28 @@ export function AppointmentBookingWidget({
                 <select
                   id="booking-doctor"
                   aria-label={t.bookingWidget.selectDoctor}
-                  value={doctorId}
+                  value={activeDoctorId}
                   onChange={(e) => {
                     setDoctorId(e.target.value);
                     setSlots(null);
                     setSelectedTime('');
+                    setErrorMsg(null);
                   }}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-[#650B96] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD1EE] bg-white px-3.5 py-2.5 text-sm text-slate-800 cursor-pointer hover:border-[#441A8D] focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] transition-colors"
                 >
-                  {filteredDoctors.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {locale === 'ar' ? d.display_name_ar : d.display_name_en}
+                  {filteredDoctors.length > 0 ? (
+                    filteredDoctors.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {locale === 'ar' ? d.display_name_ar : d.display_name_en}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">
+                      {locale === 'ar'
+                        ? 'لا يوجد جدول متاح لهذا التخصص حالياً'
+                        : 'No clinic schedule available for this specialty'}
                     </option>
-                  ))}
+                  )}
                 </select>
               </div>
 
@@ -257,21 +306,21 @@ export function AppointmentBookingWidget({
                   id="booking-date"
                   aria-label={t.bookingWidget.chooseDate}
                   type="date"
-                  min={getDefaultCairoDate()}
+                  min={getCairoTodayIso()}
                   value={appointmentDate}
                   onChange={(e) => {
                     setAppointmentDate(e.target.value);
                     setSlots(null);
                     setSelectedTime('');
                   }}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-[#650B96] focus:outline-none tabular-nums"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD1EE] bg-white px-3.5 py-2.5 text-sm text-slate-800 cursor-pointer hover:border-[#441A8D] focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] tabular-nums transition-colors"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={loadingSlots}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#650B96] hover:bg-[#441A8D] disabled:opacity-60 text-white font-semibold text-sm py-3 px-5 shadow-sm transition-colors cursor-pointer"
+                disabled={loadingSlots || !activeDoctorId}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[#650B96] hover:bg-[#441A8D] disabled:opacity-60 text-white font-semibold text-sm py-3 px-5 shadow-sm transition-colors cursor-pointer"
               >
                 <span>{loadingSlots ? t.bookingWidget.loadingSlots : t.bookingWidget.checkAvailability}</span>
                 <ArrowIcon className="w-4 h-4 shrink-0" />
@@ -294,18 +343,19 @@ export function AppointmentBookingWidget({
                 {slots.filter((s) => s.available).length === 0 ? (
                   <p className="text-xs text-slate-600 bg-slate-50 rounded-lg p-3">{t.bookingWidget.noSlots}</p>
                 ) : (
-                  <div className={`grid ${compact ? 'grid-cols-3' : 'grid-cols-3 sm:grid-cols-4'} gap-1.5 max-h-40 overflow-y-auto p-0.5`}>
+                  <div className={`grid ${compact ? 'grid-cols-3' : 'grid-cols-3 sm:grid-cols-4'} gap-2 max-h-48 overflow-y-auto p-1`}>
                     {slots
                       .filter((s) => s.available)
                       .map((slot) => (
                         <button
                           key={slot.startTime}
                           type="button"
+                          aria-pressed={selectedTime === slot.startTime}
                           onClick={() => setSelectedTime(slot.startTime)}
-                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold tabular-nums border transition-colors cursor-pointer ${
+                          className={`min-h-[44px] py-2 px-2.5 rounded-xl text-xs font-bold tabular-nums border transition-all cursor-pointer active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] ${
                             selectedTime === slot.startTime
-                              ? 'bg-[#441A8D] text-white border-[#441A8D]'
-                              : 'bg-[#F4F1FA] text-[#441A8D] border-[#DCD1EE] hover:border-[#650B96]'
+                              ? 'bg-[#441A8D] text-white border-[#441A8D] shadow-sm'
+                              : 'bg-white text-[#441A8D] border-[#DCD1EE] shadow-[0_1px_4px_rgba(68,26,141,0.06)] hover:border-[#441A8D] hover:bg-[#F4F1FA]'
                           }`}
                         >
                           {slot.startTime}
@@ -323,7 +373,7 @@ export function AppointmentBookingWidget({
                       aria-label={t.bookingWidget.patientName}
                       value={patientName}
                       onChange={(e) => setPatientName(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
                     />
                     <input
                       type="tel"
@@ -332,7 +382,7 @@ export function AppointmentBookingWidget({
                       aria-label={t.bookingWidget.phone}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
                     />
                     <input
                       type="email"
@@ -340,7 +390,7 @@ export function AppointmentBookingWidget({
                       aria-label={t.bookingWidget.emailOptional}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
                     />
                     {!compact && (
                       <input
@@ -349,7 +399,7 @@ export function AppointmentBookingWidget({
                         aria-label={t.bookingWidget.reasonOptional}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus:outline-none"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#650B96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
                       />
                     )}
                     <button

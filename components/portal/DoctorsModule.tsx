@@ -277,7 +277,7 @@ export function DoctorsModule() {
                       ))}
                       {docLeaves.map((l) => (
                         <span key={l.id} className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-mono">
-                          Leave: {l.start_date} → {l.end_date}
+                          Leave: {l.start_date} – {l.end_date}
                         </span>
                       ))}
                     </div>

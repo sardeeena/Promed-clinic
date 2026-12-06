@@ -4,6 +4,8 @@ import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
+  ArrowLeft,
+  ArrowRight,
   Bell,
   CalendarClock,
   CreditCard,
@@ -182,9 +184,14 @@ export function PortalShell({
           </button>
           <Link
             href="/"
-            className="block px-3 py-2 rounded-lg text-slate-300 hover:bg-slate-800"
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
           >
-            {locale === 'ar' ? '← عرض الموقع العام' : '← View Public Website'}
+            {locale === 'ar' ? (
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{locale === 'ar' ? 'عرض الموقع العام' : 'View Public Website'}</span>
           </Link>
         </div>
       </aside>

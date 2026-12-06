@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
+import { DirectionalChevron } from '@/components/InteractiveCard';
 import { formatCurrency } from '@/lib/domain/finance';
 
 interface DashboardPayload {
@@ -106,30 +107,39 @@ export function DashboardModule({ onNavigate }: { onNavigate: (tab: 'reception' 
               <button
                 type="button"
                 onClick={() => onNavigate('admin')}
-                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                className="group inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 font-semibold shadow-xs hover:border-[#441A8D] hover:bg-amber-100/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
               >
-                {data.alerts.pendingConfirmSettingsCount}{' '}
-                {locale === 'ar' ? 'حقول بيانات عيادة بانتظار التأكيد' : 'clinic settings pending confirmation'}
+                <span>
+                  {data.alerts.pendingConfirmSettingsCount}{' '}
+                  {locale === 'ar' ? 'حقول بيانات عيادة بانتظار التأكيد' : 'clinic settings pending confirmation'}
+                </span>
+                <DirectionalChevron locale={locale} className="w-3.5 h-3.5 text-amber-800" />
               </button>
             )}
             {data.alerts.newInternationalEnquiries > 0 && (
               <button
                 type="button"
                 onClick={() => onNavigate('insurance')}
-                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                className="group inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 font-semibold shadow-xs hover:border-[#441A8D] hover:bg-amber-100/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
               >
-                {data.alerts.newInternationalEnquiries}{' '}
-                {locale === 'ar' ? 'استفسارات مرضى دوليين قيد المتابعة' : 'active international patient enquiries'}
+                <span>
+                  {data.alerts.newInternationalEnquiries}{' '}
+                  {locale === 'ar' ? 'استفسارات مرضى دوليين قيد المتابعة' : 'active international patient enquiries'}
+                </span>
+                <DirectionalChevron locale={locale} className="w-3.5 h-3.5 text-amber-800" />
               </button>
             )}
             {data.alerts.unreviewedLabsCount > 0 && (
               <button
                 type="button"
                 onClick={() => onNavigate('emr')}
-                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                className="group inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 font-semibold shadow-xs hover:border-[#441A8D] hover:bg-amber-100/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
               >
-                {data.alerts.unreviewedLabsCount}{' '}
-                {locale === 'ar' ? 'نتائج تحاليل بانتظار مراجعة الطبيب' : 'lab results awaiting clinician review'}
+                <span>
+                  {data.alerts.unreviewedLabsCount}{' '}
+                  {locale === 'ar' ? 'نتائج تحاليل بانتظار مراجعة الطبيب' : 'lab results awaiting clinician review'}
+                </span>
+                <DirectionalChevron locale={locale} className="w-3.5 h-3.5 text-amber-800" />
               </button>
             )}
           </div>

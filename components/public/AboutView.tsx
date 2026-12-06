@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Building2, CheckCircle2, Globe, HeartHandshake, ShieldCheck } from 'lucide-react';
 import { useI18n } from '@/components/AppProviders';
 import { PublicShell } from '@/components/PublicShell';
+import { DirectionalChevron, INTERACTIVE_CARD_CLASS } from '@/components/InteractiveCard';
 import { PROMED_ASSETS } from '@/lib/tokens';
 import type { PublicClinicBundle } from '@/lib/public-data';
 
@@ -129,10 +130,13 @@ export function AboutView({ data }: { data: PublicClinicBundle }) {
                 <li key={sp.id}>
                   <Link
                     href={`/specialties/${sp.slug}`}
-                    className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-slate-200 hover:border-[#650B96] text-sm font-semibold text-slate-800 transition-colors"
+                    className={`group ${INTERACTIVE_CARD_CLASS} flex items-center justify-between gap-2.5 px-3.5 py-3 min-h-[48px] text-sm font-semibold text-slate-800 hover:text-[#441A8D]`}
                   >
-                    <CheckCircle2 className="w-4 h-4 text-[#650B96] shrink-0" />
-                    <span>{locale === 'ar' ? sp.name_ar : sp.name_en}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-[#650B96] shrink-0" />
+                      <span className="truncate">{locale === 'ar' ? sp.name_ar : sp.name_en}</span>
+                    </span>
+                    <DirectionalChevron locale={locale} className="w-4 h-4 text-[#441A8D] shrink-0 transition-transform duration-200 motion-safe:group-hover:translate-x-0.5 rtl:motion-safe:group-hover:-translate-x-0.5" />
                   </Link>
                 </li>
               ))}

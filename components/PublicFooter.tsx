@@ -4,6 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Mail, MapPin, MessageCircle, Phone, ShieldCheck, UserRound } from 'lucide-react';
 import { useI18n } from './AppProviders';
+import { DirectionalChevron } from './InteractiveCard';
 import { PROMED_ASSETS } from '@/lib/tokens';
 import type { PublicContactSummary } from './PublicHeader';
 
@@ -119,17 +120,23 @@ export function PublicFooter({
             <div className="space-y-2.5">
               <Link
                 href="/patient-portal"
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium text-white transition-colors"
+                className="group min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 hover:border-slate-500 active:scale-[0.99] text-sm font-medium text-white transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
-                <UserRound className="w-4 h-4 text-[#206EB6]" />
-                <span>{t.nav.patientPortal}</span>
+                <span className="inline-flex items-center gap-2">
+                  <UserRound className="w-4 h-4 text-[#206EB6] shrink-0" />
+                  <span>{t.nav.patientPortal}</span>
+                </span>
+                <DirectionalChevron locale={locale} className="w-4 h-4 text-slate-400 group-hover:text-white shrink-0" />
               </Link>
               <Link
                 href="/portal/login"
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#441A8D] hover:bg-[#650B96] text-sm font-medium text-white transition-colors"
+                className="group min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-[#650B96] bg-[#441A8D] hover:bg-[#650B96] active:scale-[0.99] text-sm font-medium text-white transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
-                <ShieldCheck className="w-4 h-4" />
-                <span>{t.footer.staffAccess}</span>
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>{t.footer.staffAccess}</span>
+                </span>
+                <DirectionalChevron locale={locale} className="w-4 h-4 text-white/80 group-hover:text-white shrink-0" />
               </Link>
             </div>
             <div className="pt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-400">

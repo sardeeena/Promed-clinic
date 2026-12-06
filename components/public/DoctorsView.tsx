@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Calendar, CheckCircle2, Clock, Languages, ShieldAlert, UserRound } from 'lucide-react';
 import { useI18n } from '@/components/AppProviders';
 import { PublicShell } from '@/components/PublicShell';
+import { ClinicBackLink, DoctorCard, SpecialtyCard } from '@/components/InteractiveCard';
 import type { PublicClinicBundle } from '@/lib/public-data';
 
 const DAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -42,9 +43,11 @@ export function DoctorsView({
       >
         <section className="py-12 bg-[#FAF8FD] border-b border-[#DCD1EE]">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
-            <Link href="/doctors" className="text-sm font-bold text-[#441A8D] hover:underline">
-              {locale === 'ar' ? '← العودة إلى دليل الأطباء' : '← Back to Doctor Directory'}
-            </Link>
+            <ClinicBackLink
+              href="/doctors"
+              locale={locale}
+              label={locale === 'ar' ? 'العودة إلى دليل الأطباء' : 'Back to Doctor Directory'}
+            />
 
             <div className="bg-white rounded-3xl border border-[#DCD1EE] shadow-sm p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
               <div className="md:col-span-4 flex flex-col items-center text-center p-6 rounded-2xl bg-[#F4F1FA] border border-[#DCD1EE]">
@@ -156,10 +159,11 @@ export function DoctorsView({
             <button
               type="button"
               onClick={() => setSpecialtyFilter('all')}
-              className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+              aria-pressed={specialtyFilter === 'all'}
+              className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] ${
                 specialtyFilter === 'all'
-                  ? 'bg-[#441A8D] text-white border-[#441A8D]'
-                  : 'bg-white text-slate-700 border-[#DCD1EE] hover:border-[#441A8D]'
+                  ? 'bg-[#441A8D] text-white border-[#441A8D] shadow-xs'
+                  : 'bg-white text-slate-700 border-[#DCD1EE] hover:border-[#441A8D] hover:text-[#441A8D]'
               }`}
             >
               {locale === 'ar' ? 'جميع التخصصات' : 'All Specialties'}
@@ -169,10 +173,11 @@ export function DoctorsView({
                 key={sp.id}
                 type="button"
                 onClick={() => setSpecialtyFilter(sp.id)}
-                className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                aria-pressed={specialtyFilter === sp.id}
+                className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D] ${
                   specialtyFilter === sp.id
-                    ? 'bg-[#441A8D] text-white border-[#441A8D]'
-                    : 'bg-white text-slate-700 border-[#DCD1EE] hover:border-[#441A8D]'
+                    ? 'bg-[#441A8D] text-white border-[#441A8D] shadow-xs'
+                    : 'bg-white text-slate-700 border-[#DCD1EE] hover:border-[#441A8D] hover:text-[#441A8D]'
                 }`}
               >
                 {locale === 'ar' ? sp.name_ar : sp.name_en}
@@ -183,60 +188,53 @@ export function DoctorsView({
       </section>
 
       <section className="py-12 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((doc) => (
-            <div
-              key={doc.id}
-              className="rounded-2xl border border-[#ECE6F6] bg-white p-6 shadow-xs flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-14 h-14 rounded-2xl bg-[#F4F1FA] text-[#441A8D] flex items-center justify-center shrink-0">
-                    <UserRound className="w-7 h-7" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#206EB6]">
-                      {locale === 'ar' ? doc.specialty_name_ar : doc.specialty_name_en}
-                    </p>
-                    <h2 className="text-base font-extrabold text-[#0F172A] leading-snug">
-                      {locale === 'ar' ? doc.display_name_ar : doc.display_name_en}
-                    </h2>
-                  </div>
-                </div>
-
-                {doc.is_verified_profile ? (
-                  <div className="space-y-1.5 text-xs text-slate-600">
-                    {doc.qualifications_en && (
-                      <p>{locale === 'ar' ? doc.qualifications_ar : doc.qualifications_en}</p>
-                    )}
-                    <p className="font-semibold text-slate-700">{doc.languages_spoken}</p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                    {locale === 'ar'
-                      ? 'جدول العيادة مفعل — بيانات الطبيب قيد الاعتماد من الإدارة'
-                      : 'Clinic schedule active — clinician profile pending clinic confirmation'}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                <Link
-                  href={`/doctors/${doc.id}`}
-                  className="flex-1 text-center py-2 px-3 rounded-xl border border-[#DCD1EE] text-xs font-bold text-[#441A8D] hover:bg-[#F4F1FA] transition-colors"
-                >
-                  {locale === 'ar' ? 'عرض الملف والجدول' : 'Profile & Schedule'}
-                </Link>
-                <Link
-                  href={`/appointments?specialty=${doc.specialty_id}&doctor=${doc.id}`}
-                  className="flex-1 text-center py-2 px-3 rounded-xl bg-[#650B96] hover:bg-[#441A8D] text-white text-xs font-bold transition-colors"
-                >
-                  {t.nav.bookAppointment}
-                </Link>
-              </div>
+        {filtered.length > 0 ? (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filtered.map((doc) => (
+              <DoctorCard
+                key={doc.id}
+                doctor={doc}
+                locale={locale}
+                bookLabel={t.nav.bookAppointment}
+                profileLabel={locale === 'ar' ? 'عرض الملف والجدول' : 'View Profile & Schedule'}
+                verifiedLabel={t.common.verified}
+                pendingLabel={
+                  locale === 'ar'
+                    ? 'جدول العيادة مفعل — بيانات الطبيب قيد الاعتماد من الإدارة'
+                    : 'Clinic schedule active — clinician profile pending clinic confirmation'
+                }
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+            <div className="rounded-2xl border border-[#ECE6F6] bg-[#FAF8FD] p-6 text-center space-y-2">
+              <p className="text-sm font-bold text-[#441A8D]">
+                {locale === 'ar'
+                  ? 'يتم عرض ملفات الأطباء المعتمدين فور ربط قاعدة البيانات وتأكيد الإدارة.'
+                  : 'Verified clinician profiles appear here once connected and confirmed by Promed Clinics administration.'}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-600">
+                {locale === 'ar'
+                  ? 'يمكنك استعراض العيادات التخصصية المتاحة أو حجز موعدك مباشرة:'
+                  : 'Browse our active specialty clinics below or proceed directly to appointment scheduling:'}
+              </p>
             </div>
-          ))}
-        </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {data.specialties
+                .filter((sp) => specialtyFilter === 'all' || sp.id === specialtyFilter)
+                .map((sp) => (
+                  <SpecialtyCard
+                    key={sp.id}
+                    specialty={sp}
+                    locale={locale}
+                    actionLabel={t.specialtiesSection.viewSpecialty}
+                  />
+                ))}
+            </div>
+          </div>
+        )}
       </section>
     </PublicShell>
   );

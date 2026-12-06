@@ -48,6 +48,8 @@ Playwright smoke checks verify route responses, non-empty bodies and uncaught pa
 - Private attachment uploads enforce file-size/MIME, role/category, branch and related-record ownership checks; incomplete metadata writes trigger cleanup/soft deletion.
 - Public appointment lookup uses strict reference syntax, exact equality, keyed HMAC phone-rate limits and a minimized response that omits patient name and reason for visit.
 - Cairo, Plus Jakarta Sans and IBM Plex Mono are now self-hosted through locked Fontsource dependencies, avoiding build-time Google Fonts network requests while preserving the font families.
+- Interactive clinic, specialty, doctor, service, article, booking slot, and portal selection cards use a unified interactive surface system (`lib/interactive-ui.ts`, `components/InteractiveCard.tsx`) with visible borders, elevation/lift hover states, tactile active press states, accessible full-card overlay links (`after:inset-0` without nested anchors), directional `lucide-react` arrows/chevrons (AR RTL / EN LTR), >= 44px touch targets, keyboard `focus-visible` outlines, and `prefers-reduced-motion` safeguards, clearly separated from calm non-interactive informational cards.
+- All UI source files, portal views, scripts, documentation, and seed data contain zero emojis and zero decorative Unicode symbol substitutes; visual indicators use `lucide-react` icons and semantic lists (`<ul>/<li>`), and all six `icon_key` values in `supabase/seed.sql` and `lib/public-data.ts` resolve cleanly in `components/SpecialtyIcon.tsx`.
 
 These are source/CI verifications only. They do not prove live Supabase policies, Auth configuration or Storage behavior until a dedicated staging project is provisioned and tested.
 

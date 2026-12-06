@@ -637,11 +637,13 @@ export function EmrModule() {
                 <p className="font-bold">
                   {rx.patient_name} — {locale === 'ar' ? rx.doctor_ar : rx.doctor_en}
                 </p>
-                {rx.items.map((it) => (
-                  <p key={it.id} className="text-slate-700">
-                    • {it.medication_name} ({it.dosage}, {it.frequency}, {it.duration})
-                  </p>
-                ))}
+                <ul className="list-disc ps-4 space-y-0.5 text-slate-700">
+                  {rx.items.map((it) => (
+                    <li key={it.id}>
+                      {it.medication_name} ({it.dosage}, {it.frequency}, {it.duration})
+                    </li>
+                  ))}
+                </ul>
               </div>
             ))}
           </div>

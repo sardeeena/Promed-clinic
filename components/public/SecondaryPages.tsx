@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { BookOpen, ChevronDown, Clock, HelpCircle, Info, Mail, MapPin, Phone, Shield } from 'lucide-react';
 import { useI18n } from '@/components/AppProviders';
 import { PublicShell } from '@/components/PublicShell';
+import { ClinicBackLink, DirectionalArrow, INTERACTIVE_CARD_CLASS } from '@/components/InteractiveCard';
 import type { PublicClinicBundle } from '@/lib/public-data';
 
 export function ContactView({ data }: { data: PublicClinicBundle }) {
@@ -176,10 +177,12 @@ export function ArticlesView({ data, selectedSlug }: { data: PublicClinicBundle;
       <section className="py-12 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
           {activeArticle ? (
-            <article className="rounded-3xl border border-[#DCD1EE] p-6 sm:p-8 space-y-4">
-              <Link href="/articles" className="text-sm font-bold text-[#441A8D] hover:underline">
-                {locale === 'ar' ? '← جميع المقالات' : '← All Articles'}
-              </Link>
+            <article className="rounded-3xl border border-[#DCD1EE] p-6 sm:p-8 space-y-4 bg-white shadow-xs">
+              <ClinicBackLink
+                href="/articles"
+                locale={locale}
+                label={locale === 'ar' ? 'جميع المقالات' : 'All Articles'}
+              />
               <h2 className="text-2xl font-extrabold text-[#0F172A]">
                 {locale === 'ar' ? activeArticle.title_ar : activeArticle.title_en}
               </h2>
@@ -193,17 +196,26 @@ export function ArticlesView({ data, selectedSlug }: { data: PublicClinicBundle;
                 <Link
                   key={art.id}
                   href={`/articles?slug=${art.slug}`}
-                  className="rounded-2xl border border-slate-200 hover:border-[#650B96] p-6 space-y-3 transition-all"
+                  className={`group ${INTERACTIVE_CARD_CLASS} p-6 flex flex-col justify-between gap-4`}
                 >
-                  <p className="text-xs font-bold text-[#206EB6]">
-                    {(locale === 'ar' ? art.specialty_name_ar : art.specialty_name_en) || t.nav.healthTips}
-                  </p>
-                  <h2 className="text-lg font-extrabold text-[#0F172A]">
-                    {locale === 'ar' ? art.title_ar : art.title_en}
-                  </h2>
-                  <p className="text-sm text-slate-600">
-                    {locale === 'ar' ? art.summary_ar : art.summary_en}
-                  </p>
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-bold text-[#206EB6]">
+                      {(locale === 'ar' ? art.specialty_name_ar : art.specialty_name_en) || t.nav.healthTips}
+                    </p>
+                    <h2 className="text-lg font-extrabold text-[#0F172A] group-hover:text-[#441A8D] transition-colors">
+                      {locale === 'ar' ? art.title_ar : art.title_en}
+                    </h2>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      {locale === 'ar' ? art.summary_ar : art.summary_en}
+                    </p>
+                  </div>
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#441A8D] group-hover:text-[#650B96]">
+                    <span>{locale === 'ar' ? 'اقرأ المقال كاملاً' : 'Read full article'}</span>
+                    <DirectionalArrow
+                      locale={locale}
+                      className="w-4 h-4 shrink-0 transition-transform duration-200 motion-safe:group-hover:translate-x-1 rtl:motion-safe:group-hover:-translate-x-1"
+                    />
+                  </div>
                 </Link>
               ))}
             </div>
@@ -239,15 +251,15 @@ export function FaqView({ data }: { data: PublicClinicBundle }) {
           {data.faqs.map((faq) => {
             const isOpen = openId === faq.id;
             return (
-              <div key={faq.id} className="rounded-2xl border border-[#DCD1EE] overflow-hidden">
+              <div key={faq.id} className="rounded-2xl border border-[#DCD1EE] overflow-hidden transition-colors hover:border-[#441A8D]">
                 <button
                   type="button"
                   onClick={() => setOpenId(isOpen ? null : faq.id)}
                   aria-expanded={isOpen}
-                  className="w-full px-5 py-4 flex items-center justify-between gap-4 text-start font-bold text-[#0F172A] bg-[#FAF8FD] cursor-pointer"
+                  className="w-full min-h-[52px] px-5 py-4 flex items-center justify-between gap-4 text-start font-bold text-[#0F172A] bg-[#FAF8FD] hover:bg-[#F4F1FA] active:bg-[#EDE7F7] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#441A8D]"
                 >
                   <span>{locale === 'ar' ? faq.question_ar : faq.question_en}</span>
-                  <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                  <ChevronDown className={`w-4 h-4 shrink-0 text-[#441A8D] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {isOpen && (
                   <div className="px-5 py-4 text-sm text-slate-700 leading-relaxed bg-white">

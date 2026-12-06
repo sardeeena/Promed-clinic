@@ -19,6 +19,7 @@ import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { hasSupabasePublicConfig } from '@/lib/supabase/config';
 import { PROMED_ASSETS } from '@/lib/tokens';
 import { formatCurrency } from '@/lib/domain/finance';
+import { INTERACTIVE_ITEM_CLASS } from '@/components/InteractiveCard';
 
 interface PortalPayload {
   patient: {
@@ -518,11 +519,13 @@ export default function PatientPortalPage() {
                           <span className="font-mono">{rx.prescription_number}</span>
                           <span>{locale === 'ar' ? rx.doctor_ar : rx.doctor_en}</span>
                         </div>
-                        {rx.items.map((it, idx) => (
-                          <p key={idx} className="text-slate-700">
-                            • {it.medication_name} — {it.dosage} ({it.frequency}, {it.duration})
-                          </p>
-                        ))}
+                        <ul className="list-disc ps-4 space-y-0.5 text-slate-700">
+                          {rx.items.map((it, idx) => (
+                            <li key={idx}>
+                              {it.medication_name} — {it.dosage} ({it.frequency}, {it.duration})
+                            </li>
+                          ))}
+                        </ul>
                       </div>
                     ))}
                   </div>
@@ -590,20 +593,22 @@ export default function PatientPortalPage() {
                   </label>
                 </div>
 
-                {data.attachments.map((att) => (
-                  <button
-                    key={att.id}
-                    type="button"
-                    onClick={() => void downloadAttachment(att.id, att.original_filename)}
-                    className="w-full flex items-center justify-between rounded-xl border border-[#DCD1EE] px-3 py-2 text-xs font-semibold text-[#441A8D] hover:bg-[#F4F1FA] cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>{att.original_filename}</span>
-                    </span>
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                ))}
+                <div className="space-y-2">
+                  {data.attachments.map((att) => (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => void downloadAttachment(att.id, att.original_filename)}
+                      className={`group w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#441A8D] ${INTERACTIVE_ITEM_CLASS}`}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{att.original_filename}</span>
+                      </span>
+                      <Download className="w-4 h-4 shrink-0 transition-transform motion-safe:group-hover:translate-y-0.5" />
+                    </button>
+                  ))}
+                </div>
               </section>
             </div>
           </div>

@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
       { count: totalPatients },
       { data: recentPatients },
       { data: schedulesToday },
+      { data: specRows },
       { data: leavesToday },
       { count: pendingConfirmSettingsCount },
     ] = await Promise.all([
@@ -71,10 +72,11 @@ export async function GET(req: NextRequest) {
         .from('doctor_schedules')
         .select(
           `doctor_id, start_time, end_time,
-           doctors!inner(id, display_name_en, display_name_ar, is_active, specialties!inner(name_en, name_ar))`
+           doctors!inner(id, specialty_id, display_name_en, display_name_ar, is_active)`
         )
         .eq('day_of_week', dow)
         .eq('is_active', true),
+      admin.from('specialties').select('id, name_en, name_ar'),
       admin
         .from('doctor_leaves')
         .select('doctor_id')
@@ -86,6 +88,7 @@ export async function GET(req: NextRequest) {
         .eq('verification_status', 'pending_confirmation'),
     ]);
 
+    const specMap = new Map((specRows ?? []).map((s) => [s.id, { name_en: s.name_en, name_ar: s.name_ar }]));
     const leaveDocIds = new Set((leavesToday ?? []).map((l) => l.doctor_id));
     const availableDoctorsToday = (schedulesToday ?? [])
       .filter((row) => {
@@ -95,16 +98,17 @@ export async function GET(req: NextRequest) {
       .map((row) => {
         const d = row.doctors as unknown as {
           id: string;
+          specialty_id: string;
           display_name_en: string;
           display_name_ar: string;
-          specialties: { name_en: string; name_ar: string };
         };
+        const sp = specMap.get(d.specialty_id) ?? { name_en: '', name_ar: '' };
         return {
           id: d.id,
           display_name_en: d.display_name_en,
           display_name_ar: d.display_name_ar,
-          specialty_en: d.specialties.name_en,
-          specialty_ar: d.specialties.name_ar,
+          specialty_en: sp.name_en,
+          specialty_ar: sp.name_ar,
           start_time: normalizeHHMM(String(row.start_time)),
           end_time: normalizeHHMM(String(row.end_time)),
           on_leave: leaveDocIds.has(d.id),

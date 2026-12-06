@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth, useI18n } from '@/components/AppProviders';
+import { DirectionalChevron, INTERACTIVE_ITEM_CLASS } from '@/components/InteractiveCard';
 
 interface PatientRow {
   id: string;
@@ -476,11 +477,13 @@ export function PatientsModule() {
               </p>
               {duplicateMatches.length > 0 && (
                 <div className="space-y-1">
-                  {duplicateMatches.map((m) => (
-                    <p key={m.id} className="font-mono text-amber-800">
-                      • {m.patient_number} — {m.full_name} ({m.phone})
-                    </p>
-                  ))}
+                  <ul className="list-disc ps-4 space-y-1 font-mono text-amber-800">
+                    {duplicateMatches.map((m) => (
+                      <li key={m.id}>
+                        {m.patient_number} — {m.full_name} ({m.phone})
+                      </li>
+                    ))}
+                  </ul>
                   <button
                     type="button"
                     onClick={() => submitCreatePatient(true)}
@@ -511,32 +514,43 @@ export function PatientsModule() {
               {locale === 'ar' ? 'لا توجد ملفات مطابقة.' : 'No matching patients.'}
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+            <div className="space-y-2 max-h-[600px] overflow-y-auto p-0.5">
               {patients.map((p) => (
                 <button
                   key={p.id}
                   type="button"
+                  aria-pressed={selectedId === p.id}
                   onClick={() => loadPatientDetail(p.id)}
-                  className={`w-full text-start p-3 rounded-xl transition-colors cursor-pointer ${
-                    selectedId === p.id ? 'bg-[#F4F1FA] border border-[#DCD1EE]' : 'hover:bg-slate-50'
+                  className={`group w-full text-start p-3.5 flex items-center justify-between gap-3 ${INTERACTIVE_ITEM_CLASS} ${
+                    selectedId === p.id
+                      ? '!bg-[#F4F1FA] !border-[#441A8D] ring-1 ring-[#441A8D]/30'
+                      : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] font-bold text-[#441A8D]">
-                      {p.patient_number}
-                    </span>
-                    {Boolean(p.is_international) && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#206EB6]">
-                        INTL
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold text-[#441A8D]">
+                        {p.patient_number}
                       </span>
-                    )}
+                      {Boolean(p.is_international) && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#206EB6]">
+                          INTL
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-bold text-xs text-slate-900 group-hover:text-[#441A8D] mt-0.5 truncate">
+                      {locale === 'ar' && p.full_name_ar ? p.full_name_ar : p.full_name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                      {p.phone} · {p.nationality}
+                    </p>
                   </div>
-                  <p className="font-bold text-xs text-slate-900 mt-0.5">
-                    {locale === 'ar' && p.full_name_ar ? p.full_name_ar : p.full_name}
-                  </p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
-                    {p.phone} · {p.nationality}
-                  </p>
+                  <DirectionalChevron
+                    locale={locale}
+                    className={`w-4 h-4 shrink-0 transition-colors ${
+                      selectedId === p.id ? 'text-[#441A8D]' : 'text-slate-400 group-hover:text-[#441A8D]'
+                    }`}
+                  />
                 </button>
               ))}
             </div>

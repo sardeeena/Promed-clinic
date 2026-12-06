@@ -2,27 +2,21 @@ import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { hashLookupPhone, normalizePublicAppointmentReference } from '@/lib/domain/public-lookup';
 import { getSupabaseAdminClient } from '@/lib/supabase/admin';
-import { createSupabaseAnonClient } from '@/lib/supabase/server';
+import { hasSupabaseServerConfig } from '@/lib/supabase/config';
 import {
   canPatientCancelOnline,
   getDoctorAvailableSlots,
   normalizePhoneNumber,
 } from '@/lib/domain/booking';
+import {
+  lookupPreviewAppointment,
+  updatePreviewAppointment,
+} from '@/lib/preview-booking-store';
 import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 
 export async function GET(req: NextRequest) {
   try {
-    const ip = getClientIp(req);
-    const allowed = await consumeRateLimit({
-      key: `lookup_get:${ip}`,
-      limit: 20,
-      windowSeconds: 60,
-    });
-    if (!allowed) {
-      return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
-    }
-
     const refInput = req.nextUrl.searchParams.get('ref') || '';
     const ref = normalizePublicAppointmentReference(refInput);
     const phone = req.nextUrl.searchParams.get('phone')?.trim();
@@ -37,6 +31,37 @@ export async function GET(req: NextRequest) {
     if (!normPhone || normPhone.length < 7) {
       return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
     }
+
+    if (!hasSupabaseServerConfig()) {
+      const appt = lookupPreviewAppointment(ref, normPhone);
+      if (!appt) {
+        return jsonNoStore({ error: 'No matching appointment found.' }, { status: 404 });
+      }
+      return jsonNoStore({
+        referenceCode: appt.referenceCode,
+        appointmentDate: appt.appointmentDate,
+        startTime: appt.startTime,
+        endTime: appt.endTime,
+        status: appt.status,
+        doctorId: appt.doctorId,
+        doctorEn: appt.doctorEn,
+        doctorAr: appt.doctorAr,
+        specialtyEn: appt.specialtyEn,
+        specialtyAr: appt.specialtyAr,
+        previewMode: true,
+      });
+    }
+
+    const ip = getClientIp(req);
+    const allowed = await consumeRateLimit({
+      key: `lookup_get:${ip}`,
+      limit: 20,
+      windowSeconds: 60,
+    });
+    if (!allowed) {
+      return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
+    }
+
     const phoneAllowed = await consumeRateLimit({
       key: `lookup_phone:${hashLookupPhone(normPhone)}`,
       limit: 6,
@@ -89,6 +114,31 @@ const UpdateLookupSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
+    const parsed = UpdateLookupSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return jsonNoStore({ error: 'Invalid request' }, { status: 400 });
+    }
+
+    const data = parsed.data;
+    const normPhone = normalizePhoneNumber(data.phone);
+    if (!normPhone || normPhone.length < 7) {
+      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
+    }
+
+    if (!hasSupabaseServerConfig()) {
+      const updated = updatePreviewAppointment({
+        referenceCode: data.referenceCode,
+        phoneNormalized: normPhone,
+        action: data.action,
+        newDate: data.newDate,
+        newStartTime: data.newStartTime,
+      });
+      if (!updated.ok) {
+        return jsonNoStore({ error: updated.error }, { status: updated.status });
+      }
+      return jsonNoStore({ ...updated.payload, previewMode: true });
+    }
+
     const ip = getClientIp(req);
     const allowed = await consumeRateLimit({
       key: `lookup_patch:${ip}`,
@@ -99,18 +149,7 @@ export async function PATCH(req: NextRequest) {
       return jsonNoStore({ error: 'Too many requests' }, { status: 429 });
     }
 
-    const parsed = UpdateLookupSchema.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) {
-      return jsonNoStore({ error: 'Invalid request' }, { status: 400 });
-    }
-
     const admin = getSupabaseAdminClient();
-    const anon = createSupabaseAnonClient();
-    const data = parsed.data;
-    const normPhone = normalizePhoneNumber(data.phone);
-    if (!normPhone || normPhone.length < 7) {
-      return jsonNoStore({ error: 'Enter a valid phone number.' }, { status: 400 });
-    }
     const phoneAllowed = await consumeRateLimit({
       key: `lookup_phone:${hashLookupPhone(normPhone)}`,
       limit: 6,
@@ -189,7 +228,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const slots = await getDoctorAvailableSlots(anon, appt.doctor_id, data.newDate);
+    const slots = await getDoctorAvailableSlots(admin, appt.doctor_id, data.newDate);
     const chosen = slots.find((s) => s.startTime === data.newStartTime);
     if (!chosen || !chosen.available) {
       return jsonNoStore({ error: 'Requested new time slot is unavailable.' }, { status: 409 });

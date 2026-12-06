@@ -78,12 +78,12 @@ export function InsurancePublicView({ data }: { data: PublicClinicBundle }) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-slate-200 p-5 space-y-2">
+              <div className="rounded-2xl border border-[#ECE6F6] bg-[#FAF8FD] p-5 space-y-2">
                 <ShieldCheck className="w-5 h-5 text-[#441A8D]" />
                 <h2 className="font-bold text-slate-900">{t.internationalSection.directBillingTitle}</h2>
                 <p className="text-sm text-slate-600">{t.internationalSection.directBillingDesc}</p>
               </div>
-              <div className="rounded-2xl border border-slate-200 p-5 space-y-2">
+              <div className="rounded-2xl border border-[#ECE6F6] bg-[#FAF8FD] p-5 space-y-2">
                 <FileText className="w-5 h-5 text-[#206EB6]" />
                 <h2 className="font-bold text-slate-900">{t.internationalSection.reimbursementTitle}</h2>
                 <p className="text-sm text-slate-600">{t.internationalSection.reimbursementDesc}</p>
@@ -219,12 +219,12 @@ export function InsurancePublicView({ data }: { data: PublicClinicBundle }) {
                     />
                   </div>
 
-                  <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <label className="flex items-center gap-2.5 min-h-[44px] rounded-xl border border-[#DCD1EE] bg-[#FAF8FD] hover:border-[#441A8D] px-3.5 py-2.5 text-sm font-medium text-slate-800 cursor-pointer transition-colors">
                     <input
                       type="checkbox"
                       checked={form.hasTravelInsurance}
                       onChange={(e) => setForm({ ...form, hasTravelInsurance: e.target.checked })}
-                      className="rounded border-slate-300"
+                      className="rounded border-slate-300 accent-[#441A8D] w-4 h-4 shrink-0"
                     />
                     <span>
                       {locale === 'ar'

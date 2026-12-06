@@ -16,12 +16,15 @@ export async function GET(req: NextRequest) {
     }
 
     const admin = getSupabaseAdminClient();
-    const [{ data: docRows, error: docErr }, { data: schedRows }, { data: leaveRows }, { data: completedRows }] =
+    const [{ data: docRows, error: docErr }, { data: specRows }, { data: schedRows }, { data: leaveRows }, { data: completedRows }] =
       await Promise.all([
         admin
           .from('doctors')
-          .select('*, specialties!inner(name_en, name_ar, display_order)')
+          .select('*')
           .order('created_at', { ascending: true }),
+        admin
+          .from('specialties')
+          .select('id, name_en, name_ar, display_order'),
         admin
           .from('doctor_schedules')
           .select('*')
@@ -36,6 +39,10 @@ export async function GET(req: NextRequest) {
       return jsonNoStore({ error: docErr.message }, { status: 500 });
     }
 
+    const specMap = new Map(
+      (specRows ?? []).map((s) => [s.id, { name_en: s.name_en, name_ar: s.name_ar, display_order: s.display_order }])
+    );
+
     const completedMap = new Map<string, number>();
     for (const row of completedRows ?? []) {
       completedMap.set(row.doctor_id, (completedMap.get(row.doctor_id) ?? 0) + 1);
@@ -43,7 +50,7 @@ export async function GET(req: NextRequest) {
 
     const doctors = (docRows ?? [])
       .map((d) => {
-        const s = d.specialties as unknown as { name_en: string; name_ar: string; display_order: number };
+        const s = specMap.get(d.specialty_id) ?? { name_en: '', name_ar: '', display_order: 999 };
         return {
           ...d,
           specialty_en: s.name_en,

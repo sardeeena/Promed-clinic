@@ -1,10 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, Calendar, CheckCircle2, Clock } from 'lucide-react';
+import { Calendar, Clock } from 'lucide-react';
 import { useI18n } from '@/components/AppProviders';
 import { PublicShell } from '@/components/PublicShell';
 import { SpecialtyIcon } from '@/components/SpecialtyIcon';
+import {
+  ClinicBackLink,
+  DirectionalArrow,
+  DoctorCard,
+  INTERACTIVE_CARD_CLASS,
+  SpecialtyCard,
+  STATIC_INFO_CARD_CLASS,
+} from '@/components/InteractiveCard';
 import { formatCurrency } from '@/lib/domain/finance';
 import type { PublicClinicBundle } from '@/lib/public-data';
 
@@ -16,7 +24,6 @@ export function SpecialtiesView({
   slug?: string;
 }) {
   const { locale, t } = useI18n();
-  const ArrowIcon = locale === 'ar' ? ArrowLeft : ArrowRight;
 
   if (slug) {
     const spec = data.specialties.find((s) => s.slug === slug);
@@ -48,9 +55,11 @@ export function SpecialtiesView({
       >
         <section className="py-12 bg-gradient-to-br from-[#FAF8FD] to-[#EDE7F7] border-b border-[#DCD1EE]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
-            <Link href="/specialties" className="text-sm font-bold text-[#441A8D] hover:underline">
-              {locale === 'ar' ? '← جميع التخصصات والخدمات' : '← All Specialties & Services'}
-            </Link>
+            <ClinicBackLink
+              href="/specialties"
+              locale={locale}
+              label={locale === 'ar' ? 'جميع التخصصات والخدمات' : 'All Specialties & Services'}
+            />
             <div className="flex items-start gap-4">
               <div className="w-14 h-14 rounded-2xl bg-white border border-[#DCD1EE] text-[#441A8D] flex items-center justify-center shrink-0">
                 <SpecialtyIcon iconKey={spec.icon_key} className="w-7 h-7" />
@@ -73,69 +82,121 @@ export function SpecialtiesView({
               <h2 className="text-xl font-extrabold text-[#0F172A]">
                 {locale === 'ar' ? 'الخدمات المتاحة في العيادة' : 'Configured Clinic Services'}
               </h2>
-              <div className="space-y-3">
-                {specServices.map((sv) => (
-                  <div
-                    key={sv.id}
-                    className="rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <p className="font-bold text-slate-900">{locale === 'ar' ? sv.name_ar : sv.name_en}</p>
-                      <p className="text-xs text-slate-500 flex items-center gap-2 tabular-nums">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>
-                          {sv.duration_minutes} {locale === 'ar' ? 'دقيقة' : 'min'}
+              {specServices.length > 0 ? (
+                <div className="space-y-3">
+                  {specServices.map((sv) => (
+                    <Link
+                      key={sv.id}
+                      href={`/appointments?specialty=${spec.id}`}
+                      className={`group ${INTERACTIVE_CARD_CLASS} p-4 sm:p-5 flex items-center justify-between gap-4`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <p className="font-bold text-slate-900 group-hover:text-[#441A8D] transition-colors">
+                          {locale === 'ar' ? sv.name_ar : sv.name_en}
+                        </p>
+                        <p className="text-xs text-slate-500 flex items-center gap-2 tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-[#206EB6]" />
+                          <span>
+                            {sv.duration_minutes} {locale === 'ar' ? 'دقيقة' : 'min'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-end tabular-nums">
+                          {sv.default_price_piastres > 0 ? (
+                            <span className="font-bold text-[#441A8D]">
+                              {formatCurrency(sv.default_price_piastres, sv.currency, locale)}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-500">
+                              {locale === 'ar' ? 'التعريفة تحددها الإدارة' : 'Tariff configured by clinic'}
+                            </span>
+                          )}
+                          <span className="block text-[11px] font-bold text-[#650B96] mt-0.5">
+                            {locale === 'ar' ? 'احجز الآن' : 'Book visit'}
+                          </span>
+                        </div>
+                        <span className="w-8 h-8 rounded-full bg-[#F4F1FA] text-[#441A8D] group-hover:bg-[#441A8D] group-hover:text-white flex items-center justify-center transition-colors">
+                          <DirectionalArrow locale={locale} className="w-4 h-4" />
                         </span>
-                      </p>
-                    </div>
-                    <div className="text-end tabular-nums">
-                      {sv.default_price_piastres > 0 ? (
-                        <span className="font-bold text-[#441A8D]">
-                          {formatCurrency(sv.default_price_piastres, sv.currency, locale)}
-                        </span>
-                      ) : (
-                        <span className="text-xs font-medium text-slate-500">
-                          {locale === 'ar' ? 'التعريفة تحددها الإدارة' : 'Tariff configured by clinic'}
-                        </span>
-                      )}
-                    </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className={`${STATIC_INFO_CARD_CLASS} p-5 text-sm text-slate-600 leading-relaxed`}>
+                    {locale === 'ar'
+                      ? 'يتم نشر قائمة الخدمات والتعريفات المعتمدة لهذه العيادة فور تفعيلها من إدارة عيادات بروميد.'
+                      : 'Detailed clinic services and approved tariffs for this specialty appear once published by Promed Clinics administration.'}
                   </div>
-                ))}
-              </div>
+                  <Link
+                    href={`/appointments?specialty=${spec.id}`}
+                    className={`group ${INTERACTIVE_CARD_CLASS} p-5 flex items-center justify-between gap-4`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[#F4F1FA] border border-[#DCD1EE] group-hover:bg-[#441A8D] group-hover:border-[#441A8D] text-[#441A8D] group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                        <Calendar className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#0F172A] group-hover:text-[#441A8D] transition-colors">
+                          {locale === 'ar' ? `حجز استشارة في ${spec.name_ar}` : `Book Consultation — ${spec.name_en}`}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {locale === 'ar'
+                            ? 'اختر الموعد المتاح وتابع تأكيد الحجز مباشرة'
+                            : 'Check available clinic slots and request your appointment'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="w-9 h-9 rounded-full bg-[#F4F1FA] text-[#441A8D] group-hover:bg-[#441A8D] group-hover:text-white flex items-center justify-center transition-colors shrink-0">
+                      <DirectionalArrow locale={locale} className="w-4 h-4" />
+                    </span>
+                  </Link>
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-5 space-y-5">
               <h2 className="text-xl font-extrabold text-[#0F172A]">
                 {locale === 'ar' ? 'جدول العيادة والأطباء' : 'Clinicians & Schedules'}
               </h2>
-              {specDoctors.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="rounded-2xl border border-[#DCD1EE] bg-[#FAF8FD] p-5 space-y-3"
-                >
-                  <p className="font-bold text-[#441A8D]">
-                    {locale === 'ar' ? doc.display_name_ar : doc.display_name_en}
+              {specDoctors.length > 0 ? (
+                specDoctors.map((doc) => (
+                  <DoctorCard
+                    key={doc.id}
+                    doctor={doc}
+                    locale={locale}
+                    compact
+                    bookLabel={t.nav.bookAppointment}
+                    profileLabel={locale === 'ar' ? 'عرض الملف والجدول' : 'View Profile & Schedule'}
+                    verifiedLabel={t.common.verified}
+                    pendingLabel={
+                      locale === 'ar'
+                        ? 'جدول العيادة مفعل — بيانات الطبيب قيد الاعتماد من الإدارة'
+                        : 'Clinic schedule active — clinician profile pending clinic confirmation'
+                    }
+                  />
+                ))
+              ) : (
+                <div className={`${STATIC_INFO_CARD_CLASS} p-5 space-y-3`}>
+                  <p className="text-sm font-bold text-[#441A8D]">
+                    {locale === 'ar' ? 'ملفات الأطباء قيد التحديث الإداري' : 'Clinician Profiles Pending Verification'}
                   </p>
-                  <p className="text-xs text-slate-600">
-                    {locale === 'ar' ? doc.bio_ar : doc.bio_en}
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    {locale === 'ar'
+                      ? 'لا تعرض المنصة أسماء الأطباء أو مؤهلاتهم قبل اعتمادها من إدارة العيادة. يمكنك متابعة الحجز في العيادة أو استعراض دليل الأطباء.'
+                      : 'Promed Clinics publishes practitioner names and credentials only after administrative verification.'}
                   </p>
-                  <div className="flex gap-2">
-                    <Link
-                      href={`/appointments?specialty=${spec.id}&doctor=${doc.id}`}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#650B96] hover:bg-[#441A8D] text-white text-xs font-bold transition-colors"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>{t.nav.bookAppointment}</span>
-                    </Link>
-                    <Link
-                      href={`/doctors/${doc.id}`}
-                      className="inline-flex items-center px-4 py-2.5 rounded-full border border-[#DCD1EE] bg-white text-xs font-bold text-[#441A8D]"
-                    >
-                      {locale === 'ar' ? 'المواعيد' : 'View Schedule'}
-                    </Link>
-                  </div>
+                  <Link
+                    href="/doctors"
+                    className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-[#DCD1EE] bg-white text-xs font-bold text-[#441A8D] hover:border-[#441A8D] hover:bg-[#F4F1FA] active:scale-[0.98] transition-all"
+                  >
+                    <span>{t.nav.doctors}</span>
+                    <DirectionalArrow locale={locale} className="w-3.5 h-3.5" />
+                  </Link>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </section>
@@ -159,28 +220,12 @@ export function SpecialtiesView({
       <section className="py-12 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {data.specialties.map((sp) => (
-            <Link
+            <SpecialtyCard
               key={sp.id}
-              href={`/specialties/${sp.slug}`}
-              className="group rounded-2xl border border-[#ECE6F6] p-6 hover:border-[#650B96] hover:shadow-md transition-all flex flex-col justify-between gap-4 bg-white"
-            >
-              <div className="space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-[#F4F1FA] group-hover:bg-[#441A8D] text-[#441A8D] group-hover:text-white flex items-center justify-center transition-colors">
-                  <SpecialtyIcon iconKey={sp.icon_key} className="w-6 h-6" />
-                </div>
-                <h2 className="text-lg font-extrabold text-[#0F172A] group-hover:text-[#441A8D]">
-                  {locale === 'ar' ? sp.name_ar : sp.name_en}
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {locale === 'ar' ? sp.short_desc_ar : sp.short_desc_en}
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#650B96]">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{t.specialtiesSection.viewSpecialty}</span>
-                <ArrowIcon className="w-3.5 h-3.5" />
-              </span>
-            </Link>
+              specialty={sp}
+              locale={locale}
+              actionLabel={t.specialtiesSection.viewSpecialty}
+            />
           ))}
         </div>
       </section>

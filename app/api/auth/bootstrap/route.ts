@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getSupabaseAdminClient } from '@/lib/supabase/admin';
+import { ensureBaselineCatalogSeeded } from '@/lib/supabase/bootstrap-catalog';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { loadAuthenticatedUserById } from '@/lib/auth/rbac';
 import { loadDefaultBranchId } from '@/lib/public-data';
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    await ensureBaselineCatalogSeeded();
     const branchId = await loadDefaultBranchId(admin);
 
     const { data: created, error: createErr } = await admin.auth.admin.createUser({
