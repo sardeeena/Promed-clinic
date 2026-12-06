@@ -1,17 +1,8 @@
 -- Migration 0007: Private Supabase Storage Buckets, Storage Object RLS Policies & Realtime Publication
 
--- 1. Provision 5 Private Buckets (No public URLs; strict 10 MiB limit and allowed MIME types)
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES
-  ('medical-records', 'medical-records', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
-  ('prescriptions', 'prescriptions', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
-  ('lab-reports', 'lab-reports', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
-  ('insurance-docs', 'insurance-docs', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
-  ('clinical-attachments', 'clinical-attachments', FALSE, 10485760, ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
-ON CONFLICT (id) DO UPDATE
-SET public = FALSE,
-    file_size_limit = 10485760,
-    allowed_mime_types = ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+-- 1. Bucket definitions live in supabase/config.toml, not in managed Storage tables.
+-- Supabase provisions these private buckets from config; migrations must not write
+-- storage.buckets or alter managed Storage table ownership/RLS settings.
 
 -- 2. Storage Bucket & Object Access Helper
 -- Object path convention MUST be: <patient_uuid>/<category>/<attachment_uuid>_<safe_filename>
@@ -90,18 +81,9 @@ $$;
 REVOKE ALL ON FUNCTION internal.can_access_storage_object(TEXT, TEXT, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION internal.can_access_storage_object(TEXT, TEXT, TEXT) TO authenticated, service_role;
 
--- 3. Storage RLS Policies (`storage.buckets` and `storage.objects`)
-ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY;
-ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS promed_storage_buckets_auth_select ON storage.buckets;
-CREATE POLICY promed_storage_buckets_auth_select ON storage.buckets
-  FOR SELECT TO authenticated
-  USING (
-    id IN ('medical-records', 'prescriptions', 'lab-reports', 'insurance-docs', 'clinical-attachments')
-    AND internal.is_active_user()
-  );
-
+-- 3. Storage object access policies.
+-- Supabase manages the storage schema and enables RLS on storage.objects.
+-- Do not ALTER managed Storage tables or create policies on storage.buckets.
 DROP POLICY IF EXISTS promed_storage_objects_select ON storage.objects;
 CREATE POLICY promed_storage_objects_select ON storage.objects
   FOR SELECT TO authenticated
