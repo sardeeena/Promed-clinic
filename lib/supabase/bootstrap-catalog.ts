@@ -472,6 +472,17 @@ export const BASELINE_FAQS = [
 let catalogVerified = false;
 let inFlightSeedPromise: Promise<boolean> | null = null;
 
+async function requireSeedWrite<T extends { error: { message: string } | null }>(
+  label: string,
+  operation: PromiseLike<T>
+): Promise<T> {
+  const result = await operation;
+  if (result.error) {
+    throw new Error(`Baseline catalog seed failed at ${label}: ${result.error.message}`);
+  }
+  return result;
+}
+
 async function runIdempotentSeed(): Promise<boolean> {
   if (!hasSupabaseServerConfig()) {
     return false;
@@ -479,30 +490,62 @@ async function runIdempotentSeed(): Promise<boolean> {
 
   const admin = getSupabaseAdminClient();
 
+  const countResults = await Promise.all([
+    admin.from('branches').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('specialties').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('doctors').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('services').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('clinic_schedules').select('id', { count: 'exact', head: true }),
+    admin.from('roles').select('id', { count: 'exact', head: true }),
+    admin.from('permissions').select('id', { count: 'exact', head: true }),
+    admin.from('role_permissions').select('role_id', { count: 'exact', head: true }),
+    admin.from('system_settings').select('key', { count: 'exact', head: true }),
+    admin.from('doctor_specialties').select('doctor_id', { count: 'exact', head: true }),
+    admin.from('financial_categories').select('id', { count: 'exact', head: true }),
+    admin.from('notification_templates').select('id', { count: 'exact', head: true }),
+    admin.from('articles').select('id', { count: 'exact', head: true }),
+    admin.from('faqs').select('id', { count: 'exact', head: true }),
+    admin.from('booking_sources').select('code', { count: 'exact', head: true }),
+    admin.from('appointment_types').select('id', { count: 'exact', head: true }),
+  ]);
+  if (countResults.some((result) => result.error)) {
+    console.error('Baseline catalog verification could not read all required tables.');
+    return false;
+  }
   const [
     { count: branchCount },
     { count: specialtyCount },
     { count: doctorCount },
-    { count: scheduleCount },
+    { count: serviceCount },
+    { count: clinicScheduleCount },
     { count: roleCount },
+    { count: permissionCount },
+    { count: rolePermissionCount },
+    { count: systemSettingCount },
+    { count: doctorSpecialtyCount },
+    { count: financialCategoryCount },
+    { count: notificationTemplateCount },
+    { count: articleCount },
+    { count: faqCatalogCount },
     { count: bookingSourceCount },
     { count: apptTypeCount },
-  ] = await Promise.all([
-    admin.from('branches').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    admin.from('specialties').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    admin.from('doctors').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    admin.from('doctor_schedules').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    admin.from('roles').select('id', { count: 'exact', head: true }),
-    admin.from('booking_sources').select('code', { count: 'exact', head: true }),
-    admin.from('appointment_types').select('id', { count: 'exact', head: true }),
-  ]);
+  ] = countResults;
 
   if (
     (branchCount ?? 0) > 0 &&
     (specialtyCount ?? 0) > 0 &&
     (doctorCount ?? 0) > 0 &&
-    (scheduleCount ?? 0) > 0 &&
+    (serviceCount ?? 0) > 0 &&
+    (clinicScheduleCount ?? 0) > 0 &&
     (roleCount ?? 0) >= 7 &&
+    (permissionCount ?? 0) > 0 &&
+    (rolePermissionCount ?? 0) > 0 &&
+    (systemSettingCount ?? 0) > 0 &&
+    (doctorSpecialtyCount ?? 0) > 0 &&
+    (financialCategoryCount ?? 0) > 0 &&
+    (notificationTemplateCount ?? 0) > 0 &&
+    (articleCount ?? 0) > 0 &&
+    (faqCatalogCount ?? 0) > 0 &&
     (bookingSourceCount ?? 0) > 0 &&
     (apptTypeCount ?? 0) > 0
   ) {
@@ -511,9 +554,10 @@ async function runIdempotentSeed(): Promise<boolean> {
   }
 
   // 1. Organization
-  await admin
-    .from('organizations')
-    .upsert(BASELINE_ORGANIZATION, { onConflict: 'code', ignoreDuplicates: true });
+  await requireSeedWrite(
+    'organizations',
+    admin.from('organizations').upsert(BASELINE_ORGANIZATION, { onConflict: 'code', ignoreDuplicates: true })
+  );
   const { data: orgRow, error: orgErr } = await admin
     .from('organizations')
     .select('id')
@@ -526,12 +570,13 @@ async function runIdempotentSeed(): Promise<boolean> {
   }
 
   // 2. Branch
-  await admin
-    .from('branches')
-    .upsert(
+  await requireSeedWrite(
+    'branches',
+    admin.from('branches').upsert(
       { ...BASELINE_BRANCH, organization_id: orgRow.id },
       { onConflict: 'code', ignoreDuplicates: true }
-    );
+    )
+  );
   const { data: branchRow, error: branchErr } = await admin
     .from('branches')
     .select('id')
@@ -545,15 +590,23 @@ async function runIdempotentSeed(): Promise<boolean> {
   }
 
   // 3. Roles & Permissions
-  await admin.from('roles').upsert([...BASELINE_ROLES], { onConflict: 'code', ignoreDuplicates: true });
-  await admin
-    .from('permissions')
-    .upsert([...BASELINE_PERMISSIONS], { onConflict: 'code', ignoreDuplicates: true });
+  await requireSeedWrite(
+    'roles',
+    admin.from('roles').upsert([...BASELINE_ROLES], { onConflict: 'code', ignoreDuplicates: true })
+  );
+  await requireSeedWrite(
+    'permissions',
+    admin.from('permissions').upsert([...BASELINE_PERMISSIONS], { onConflict: 'code', ignoreDuplicates: true })
+  );
 
-  const [{ data: roleRows }, { data: permRows }] = await Promise.all([
-    admin.from('roles').select('id, code'),
-    admin.from('permissions').select('id, code'),
-  ]);
+  const [{ data: roleRows, error: roleRowsError }, { data: permRows, error: permRowsError }] =
+    await Promise.all([
+      admin.from('roles').select('id, code'),
+      admin.from('permissions').select('id, code'),
+    ]);
+  if (roleRowsError || permRowsError || !roleRows || !permRows) {
+    throw new Error('Baseline catalog seed could not load role and permission mappings.');
+  }
 
   if (roleRows && permRows) {
     const roleByCode = new Map(roleRows.map((r) => [r.code, r.id]));
@@ -570,39 +623,50 @@ async function runIdempotentSeed(): Promise<boolean> {
       }
     }
     if (rolePermPairs.length > 0) {
-      await admin
-        .from('role_permissions')
-        .upsert(rolePermPairs, { onConflict: 'role_id,permission_id', ignoreDuplicates: true });
+      await requireSeedWrite(
+        'role_permissions',
+        admin.from('role_permissions').upsert(rolePermPairs, {
+          onConflict: 'role_id,permission_id',
+          ignoreDuplicates: true,
+        })
+      );
     }
   }
 
   // 4. Settings, Booking Sources, Appointment Types, Clinic Schedules
   await Promise.all([
-    admin
-      .from('system_settings')
-      .upsert([...BASELINE_SETTINGS], { onConflict: 'key', ignoreDuplicates: true }),
-    admin
-      .from('booking_sources')
-      .upsert([...BASELINE_BOOKING_SOURCES], { onConflict: 'code', ignoreDuplicates: true }),
-    admin
-      .from('appointment_types')
-      .upsert([...BASELINE_APPOINTMENT_TYPES], { onConflict: 'code', ignoreDuplicates: true }),
-    admin.from('clinic_schedules').upsert(
-      [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
-        branch_id: branchRow.id,
-        day_of_week: dayOfWeek,
-        open_time: '10:00',
-        close_time: '22:00',
-        is_closed: dayOfWeek === 5,
-      })),
-      { onConflict: 'branch_id,day_of_week', ignoreDuplicates: true }
+    requireSeedWrite(
+      'system_settings',
+      admin.from('system_settings').upsert([...BASELINE_SETTINGS], { onConflict: 'key', ignoreDuplicates: true })
+    ),
+    requireSeedWrite(
+      'booking_sources',
+      admin.from('booking_sources').upsert([...BASELINE_BOOKING_SOURCES], { onConflict: 'code', ignoreDuplicates: true })
+    ),
+    requireSeedWrite(
+      'appointment_types',
+      admin.from('appointment_types').upsert([...BASELINE_APPOINTMENT_TYPES], { onConflict: 'code', ignoreDuplicates: true })
+    ),
+    requireSeedWrite(
+      'clinic_schedules',
+      admin.from('clinic_schedules').upsert(
+        [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+          branch_id: branchRow.id,
+          day_of_week: dayOfWeek,
+          open_time: '10:00',
+          close_time: '22:00',
+          is_closed: dayOfWeek === 5,
+        })),
+        { onConflict: 'branch_id,day_of_week', ignoreDuplicates: true }
+      )
     ),
   ]);
 
   // 5. Specialties
-  await admin
-    .from('specialties')
-    .upsert([...BASELINE_CATALOG_SPECIALTIES], { onConflict: 'slug', ignoreDuplicates: true });
+  await requireSeedWrite(
+    'specialties',
+    admin.from('specialties').upsert([...BASELINE_CATALOG_SPECIALTIES], { onConflict: 'slug', ignoreDuplicates: true })
+  );
   const { data: specRows, error: specErr } = await admin
     .from('specialties')
     .select('id, slug')
@@ -632,16 +696,20 @@ async function runIdempotentSeed(): Promise<boolean> {
     ];
   });
   if (servicePayloads.length > 0) {
-    await admin
-      .from('services')
-      .upsert(servicePayloads, { onConflict: 'code', ignoreDuplicates: true });
+    await requireSeedWrite(
+      'services',
+      admin.from('services').upsert(servicePayloads, { onConflict: 'code', ignoreDuplicates: true })
+    );
   }
 
   // 7. Unverified Clinic Duty Slots (one per specialty where none exists yet)
-  const { data: existingDoctors } = await admin
+  const { data: existingDoctors, error: existingDoctorsError } = await admin
     .from('doctors')
     .select('id, specialty_id');
-  const specialtiesWithDoctor = new Set((existingDoctors ?? []).map((d) => d.specialty_id));
+  if (existingDoctorsError || !existingDoctors) {
+    throw new Error('Baseline catalog seed could not inspect existing doctors.');
+  }
+  const specialtiesWithDoctor = new Set(existingDoctors.map((d) => d.specialty_id));
 
   const missingDutyDoctors = BASELINE_DUTY_SLOTS.flatMap((slot) => {
     const specId = specIdBySlug.get(slot.specialty_slug);
@@ -666,82 +734,113 @@ async function runIdempotentSeed(): Promise<boolean> {
   });
 
   if (missingDutyDoctors.length > 0) {
-    await admin
-      .from('doctors')
-      .upsert(missingDutyDoctors, { onConflict: 'id', ignoreDuplicates: true });
+    await requireSeedWrite(
+      'placeholder doctors',
+      admin.from('doctors').upsert(missingDutyDoctors, { onConflict: 'id', ignoreDuplicates: true })
+    );
   }
 
-  // 8. Doctor Specialty links & Default Weekly Shifts (Sat-Thu 10:00-18:00 Egypt Time)
-  const { data: allDoctors } = await admin
+  // 8. Doctor Specialty links. Doctor schedules must be explicitly configured by clinic staff.
+  const { data: allDoctors, error: allDoctorsError } = await admin
     .from('doctors')
     .select('id, specialty_id')
     .eq('is_active', true);
+  if (allDoctorsError || !allDoctors) {
+    throw new Error('Baseline catalog seed could not load active doctors.');
+  }
 
-  if (allDoctors && allDoctors.length > 0) {
-    await admin.from('doctor_specialties').upsert(
-      allDoctors.map((d) => ({
-        doctor_id: d.id,
-        specialty_id: d.specialty_id,
-        is_primary: true,
-      })),
-      { onConflict: 'doctor_id,specialty_id', ignoreDuplicates: true }
-    );
-
-    const { data: existingSchedDocs } = await admin
-      .from('doctor_schedules')
-      .select('doctor_id');
-    const docsWithSchedules = new Set((existingSchedDocs ?? []).map((s) => s.doctor_id));
-
-    const newSchedules = allDoctors
-      .filter((d) => !docsWithSchedules.has(d.id))
-      .flatMap((d) =>
-        [0, 1, 2, 3, 4, 6].map((dayOfWeek) => ({
+  if (allDoctors.length > 0) {
+    await requireSeedWrite(
+      'doctor_specialties',
+      admin.from('doctor_specialties').upsert(
+        allDoctors.map((d) => ({
           doctor_id: d.id,
-          day_of_week: dayOfWeek,
-          start_time: '10:00',
-          end_time: '18:00',
-          slot_duration_minutes: 30,
-          is_active: true,
-        }))
-      );
-
-    if (newSchedules.length > 0) {
-      await admin
-        .from('doctor_schedules')
-        .upsert(newSchedules, { onConflict: 'doctor_id,day_of_week,start_time', ignoreDuplicates: true });
-    }
+          specialty_id: d.specialty_id,
+          is_primary: true,
+        })),
+        { onConflict: 'doctor_id,specialty_id', ignoreDuplicates: true }
+      )
+    );
   }
 
   // 9. Financial Categories, Notification Templates, CMS Articles & FAQs
   await Promise.all([
-    admin
-      .from('financial_categories')
-      .upsert([...BASELINE_FINANCIAL_CATEGORIES], { onConflict: 'code', ignoreDuplicates: true }),
-    admin
-      .from('notification_templates')
-      .upsert([...BASELINE_NOTIFICATION_TEMPLATES], { onConflict: 'code', ignoreDuplicates: true }),
-    admin.from('articles').upsert(
-      BASELINE_ARTICLES.map((a) => ({
-        slug: a.slug,
-        specialty_id: specIdBySlug.get(a.spec_slug) ?? null,
-        title_en: a.title_en,
-        title_ar: a.title_ar,
-        summary_en: a.summary_en,
-        summary_ar: a.summary_ar,
-        content_en: a.content_en,
-        content_ar: a.content_ar,
-        is_published: a.is_published,
-        published_at: a.published_at,
-      })),
-      { onConflict: 'slug', ignoreDuplicates: true }
+    requireSeedWrite(
+      'financial_categories',
+      admin.from('financial_categories').upsert([...BASELINE_FINANCIAL_CATEGORIES], { onConflict: 'code', ignoreDuplicates: true })
+    ),
+    requireSeedWrite(
+      'notification_templates',
+      admin.from('notification_templates').upsert([...BASELINE_NOTIFICATION_TEMPLATES], { onConflict: 'code', ignoreDuplicates: true })
+    ),
+    requireSeedWrite(
+      'articles',
+      admin.from('articles').upsert(
+        BASELINE_ARTICLES.map((a) => ({
+          slug: a.slug,
+          specialty_id: specIdBySlug.get(a.spec_slug) ?? null,
+          title_en: a.title_en,
+          title_ar: a.title_ar,
+          summary_en: a.summary_en,
+          summary_ar: a.summary_ar,
+          content_en: a.content_en,
+          content_ar: a.content_ar,
+          is_published: a.is_published,
+          published_at: a.published_at,
+        })),
+        { onConflict: 'slug', ignoreDuplicates: true }
+      )
     ),
   ]);
 
-  const { count: faqCount } = await admin
+  const { count: faqCount, error: faqCountError } = await admin
     .from('faqs')
     .select('id', { count: 'exact', head: true });
+  if (faqCountError) {
+    throw new Error(`Baseline catalog seed could not verify FAQs: ${faqCountError.message}`);
+  }
   if ((faqCount ?? 0) === 0) {
-    await admin.from('faqs').insert([...BASELINE_FAQS]);
+    await requireSeedWrite('faqs', admin.from('faqs').insert([...BASELINE_FAQS]));
+  }
+
+  const finalChecks = await Promise.all([
+    admin.from('branches').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('specialties').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('doctors').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('services').select('id', { count: 'exact', head: true }).eq('is_active', true),
+    admin.from('clinic_schedules').select('id', { count: 'exact', head: true }),
+    admin.from('roles').select('id', { count: 'exact', head: true }),
+    admin.from('permissions').select('id', { count: 'exact', head: true }),
+    admin.from('role_permissions').select('role_id', { count: 'exact', head: true }),
+    admin.from('system_settings').select('key', { count: 'exact', head: true }),
+    admin.from('doctor_specialties').select('doctor_id', { count: 'exact', head: true }),
+    admin.from('financial_categories').select('id', { count: 'exact', head: true }),
+    admin.from('notification_templates').select('id', { count: 'exact', head: true }),
+    admin.from('articles').select('id', { count: 'exact', head: true }),
+    admin.from('faqs').select('id', { count: 'exact', head: true }),
+    admin.from('booking_sources').select('code', { count: 'exact', head: true }),
+    admin.from('appointment_types').select('id', { count: 'exact', head: true }),
+  ]);
+  if (
+    finalChecks.some((result) => result.error) ||
+    (finalChecks[0].count ?? 0) === 0 ||
+    (finalChecks[1].count ?? 0) === 0 ||
+    (finalChecks[2].count ?? 0) === 0 ||
+    (finalChecks[3].count ?? 0) === 0 ||
+    (finalChecks[4].count ?? 0) === 0 ||
+    (finalChecks[5].count ?? 0) < 7 ||
+    (finalChecks[6].count ?? 0) === 0 ||
+    (finalChecks[7].count ?? 0) === 0 ||
+    (finalChecks[8].count ?? 0) === 0 ||
+    (finalChecks[9].count ?? 0) === 0 ||
+    (finalChecks[10].count ?? 0) === 0 ||
+    (finalChecks[11].count ?? 0) === 0 ||
+    (finalChecks[12].count ?? 0) === 0 ||
+    (finalChecks[13].count ?? 0) === 0 ||
+    (finalChecks[14].count ?? 0) === 0 ||
+    (finalChecks[15].count ?? 0) === 0
+  ) {
+    throw new Error('Baseline catalog seeding finished with an incomplete catalog; refusing to mark it verified.');
   }
 
   catalogVerified = true;
@@ -760,9 +859,18 @@ export async function ensureBaselineCatalogSeeded(options?: { forceCheck?: boole
     return true;
   }
   if (!inFlightSeedPromise) {
-    inFlightSeedPromise = runIdempotentSeed().finally(() => {
-      inFlightSeedPromise = null;
-    });
+    inFlightSeedPromise = runIdempotentSeed()
+      .catch((error: unknown) => {
+        catalogVerified = false;
+        console.error(
+          'Baseline catalog seeding failed safely:',
+          error instanceof Error ? error.message : 'Unknown database error'
+        );
+        return false;
+      })
+      .finally(() => {
+        inFlightSeedPromise = null;
+      });
   }
   return inFlightSeedPromise;
 }

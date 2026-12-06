@@ -221,13 +221,24 @@ export function DoctorCard({
           />
         </span>
 
-        <Link
-          href={`/appointments?specialty=${doctor.specialty_id}&doctor=${doctor.id}`}
-          className="relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-[#650B96] hover:bg-[#441A8D] active:scale-[0.98] text-white text-xs font-bold shadow-xs transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
-        >
-          <Calendar className="w-3.5 h-3.5 shrink-0" />
-          <span>{bookLabel}</span>
-        </Link>
+        {doctor.is_verified_profile ? (
+          <Link
+            href={`/appointments?specialty=${doctor.specialty_id}&doctor=${doctor.id}`}
+            className="relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-[#650B96] hover:bg-[#441A8D] active:scale-[0.98] text-white text-xs font-bold shadow-xs transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#441A8D]"
+          >
+            <Calendar className="w-3.5 h-3.5 shrink-0" />
+            <span>{bookLabel}</span>
+          </Link>
+        ) : (
+          <span
+            aria-disabled="true"
+            title={pendingLabel}
+            className="relative z-10 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span>{pendingLabel}</span>
+          </span>
+        )}
       </div>
     </article>
   );

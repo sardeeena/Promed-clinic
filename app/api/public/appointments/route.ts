@@ -5,11 +5,11 @@ import { ensureBaselineCatalogSeeded } from '@/lib/supabase/bootstrap-catalog';
 import { hasSupabaseServerConfig } from '@/lib/supabase/config';
 import { createSupabaseAnonClient } from '@/lib/supabase/server';
 import { getDoctorAvailableSlots, normalizePhoneNumber } from '@/lib/domain/booking';
-import { createPreviewAppointment } from '@/lib/preview-booking-store';
 import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 import { dispatchNotification, renderNotificationTemplate } from '@/lib/notifications';
 import { hashLookupPhone } from '@/lib/domain/public-lookup';
+import { isPubliclyBookableDoctor } from '@/lib/domain/public-booking-eligibility';
 
 const PublicBookingSchema = z.object({
   specialtyId: z.string().uuid(),
@@ -41,33 +41,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (!hasSupabaseServerConfig()) {
-      const created = createPreviewAppointment({
-        specialtyId: data.specialtyId,
-        doctorId: data.doctorId,
-        appointmentDate: data.appointmentDate,
-        startTime: data.startTime,
-        patientName: data.patientName,
-        phoneNormalized: normPhone,
-      });
-      if (!created.ok) {
-        return jsonNoStore({ error: created.error }, { status: created.status });
-      }
       return jsonNoStore(
-        {
-          referenceCode: created.record.referenceCode,
-          patientNumber: '',
-          appointmentDate: created.record.appointmentDate,
-          startTime: created.record.startTime,
-          endTime: created.record.endTime,
-          status: 'confirmed',
-          doctorNameEn: created.record.doctorEn,
-          doctorNameAr: created.record.doctorAr,
-          specialtyEn: created.record.specialtyEn,
-          specialtyAr: created.record.specialtyAr,
-          notificationStatus: 'not_configured',
-          previewMode: true,
-        },
-        { status: 201 }
+        { error: 'Appointment booking is temporarily unavailable. Please try again later or contact clinic reception.' },
+        { status: 503 }
       );
     }
 
@@ -91,26 +67,30 @@ export async function POST(req: NextRequest) {
 
     let { data: doctor } = await anon
       .from('doctors')
-      .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active')
+      .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active, is_verified_profile, is_publicly_listed')
       .eq('id', data.doctorId)
       .eq('specialty_id', data.specialtyId)
       .eq('is_active', true)
+      .eq('is_verified_profile', true)
+      .eq('is_publicly_listed', true)
       .maybeSingle();
 
     if (!doctor) {
       await ensureBaselineCatalogSeeded({ forceCheck: true });
       ({ data: doctor } = await anon
         .from('doctors')
-        .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active')
+        .select('id, branch_id, specialty_id, display_name_en, display_name_ar, is_active, is_verified_profile, is_publicly_listed')
         .eq('id', data.doctorId)
         .eq('specialty_id', data.specialtyId)
         .eq('is_active', true)
+        .eq('is_verified_profile', true)
+        .eq('is_publicly_listed', true)
         .maybeSingle());
     }
 
-    if (!doctor) {
+    if (!doctor || !isPubliclyBookableDoctor(doctor)) {
       return jsonNoStore(
-        { error: 'Selected doctor or specialty is unavailable.' },
+        { error: 'Selected doctor or specialty is unavailable or has not yet been verified by the clinic.' },
         { status: 404 }
       );
     }
