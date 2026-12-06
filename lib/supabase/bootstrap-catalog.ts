@@ -526,7 +526,7 @@ async function runIdempotentSeed(): Promise<boolean> {
     { count: financialCategoryCount },
     { count: notificationTemplateCount },
     { count: articleCount },
-    { count: faqCount },
+    { count: faqCatalogCount },
     { count: bookingSourceCount },
     { count: apptTypeCount },
   ] = countResults;
@@ -545,7 +545,7 @@ async function runIdempotentSeed(): Promise<boolean> {
     (financialCategoryCount ?? 0) > 0 &&
     (notificationTemplateCount ?? 0) > 0 &&
     (articleCount ?? 0) > 0 &&
-    (faqCount ?? 0) > 0 &&
+    (faqCatalogCount ?? 0) > 0 &&
     (bookingSourceCount ?? 0) > 0 &&
     (apptTypeCount ?? 0) > 0
   ) {
