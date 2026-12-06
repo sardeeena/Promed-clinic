@@ -29,7 +29,7 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
    bun run test
    bun run build
    ```
-   (`bun run test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0009` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server.)
+   (`bun run test` boots isolated in-memory `@electric-sql/pglite` instances, applies `supabase/migrations/202612050001`–`0009` + `supabase/seed.sql`, and tests all RPCs, RLS policies, and Storage rules without touching any remote server. The test-only bootstrap provisions Storage bucket fixtures from the declarations below; it does not imply that migrations write to Supabase-managed Storage tables.)
 2. **Apply Schema to a Dedicated Supabase Project (only after explicit approval and a verified backup)**:
    ```bash
    supabase --version
@@ -54,6 +54,10 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 
 ---
 
+**Storage provisioning and ownership:** The five private buckets (`medical-records`, `prescriptions`, `lab-reports`, `insurance-docs`, `clinical-attachments`) are declared in `supabase/config.toml` with a 10 MiB limit and PDF/JPEG/PNG/WEBP allowlist. Supabase CLI applies bucket configuration separately from SQL migrations. The migration must not `INSERT`/`UPDATE` `storage.buckets`, create policies on `storage.buckets`, or run `ALTER TABLE` against `storage.buckets` or `storage.objects`; Supabase owns and manages the Storage schema and RLS activation. Application-specific authorization is enforced by policies on `storage.objects` only. The local PGlite bootstrap seeds matching bucket fixtures and enables object RLS to emulate the platform-managed baseline.
+
+---
+
 ## 3. Migration History (`supabase/migrations/`)
 | Migration File | Scope |
 |---|---|
@@ -63,7 +67,7 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
 | `202612050004_insurance_and_finance.sql` | Insurers, plans, policies, eligibility checks, authorizations/GOP, piastre invoices/payments/refunds/expenses/closings, claims |
 | `202612050005_cms_notifications_audit_and_rpcs.sql` | International enquiries, notifications & deliveries, articles, FAQs, immutable `audit_logs`, `rate_limits`, 9 atomic/service RPCs |
 | `202612050006_grants_and_rls_policies.sql` | Zero-default REVOKE baseline, minimal `GRANT` matrix, `FORCE ROW LEVEL SECURITY` on all 76 public tables, role/ownership policies |
-| `202612050007_storage_buckets_and_rls.sql` | 5 private Storage buckets (10 MiB, PDF/JPEG/PNG/WEBP) and strict `storage.objects` RLS |
+| `202612050007_storage_buckets_and_rls.sql` | Strict role/ownership-aware RLS policies on Supabase-managed `storage.objects`; no DDL or DML against managed Storage tables |
 | `202612050008_atomic_patient_portal_registration.sql` | Transactional patient portal profile/patient/role/consent creation; prevents unverified phone-only linking to existing clinic records |
 | `202612050009_public_booking_patient_isolation.sql` | Creates a new patient record atomically for each public booking; prevents phone-only reuse of existing patient charts |
 
