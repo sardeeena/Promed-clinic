@@ -37,6 +37,8 @@ Copy `.env.example` to `.env.local` for local/self-hosted deployment or configur
    supabase link --project-ref <PROMED_PROJECT_REF>
    supabase migration list --linked
    supabase db push --linked
+   # Provision the five private buckets declared in supabase/config.toml.
+   supabase seed buckets --linked
    supabase migration list --linked
    # Seed baseline non-PHI clinic configuration (branches, roles, permissions, 6 specialties, default duty slots, FAQs, articles):
    # Apply the reviewed non-PHI seed only to the verified Promed project.
