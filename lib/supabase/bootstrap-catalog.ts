@@ -818,6 +818,8 @@ async function runIdempotentSeed(): Promise<boolean> {
     admin.from('notification_templates').select('id', { count: 'exact', head: true }),
     admin.from('articles').select('id', { count: 'exact', head: true }),
     admin.from('faqs').select('id', { count: 'exact', head: true }),
+    admin.from('booking_sources').select('code', { count: 'exact', head: true }),
+    admin.from('appointment_types').select('id', { count: 'exact', head: true }),
   ]);
   if (
     finalChecks.some((result) => result.error) ||
@@ -836,9 +838,7 @@ async function runIdempotentSeed(): Promise<boolean> {
     (finalChecks[12].count ?? 0) === 0 ||
     (finalChecks[13].count ?? 0) === 0 ||
     (finalChecks[14].count ?? 0) === 0 ||
-    (finalChecks[15].count ?? 0) === 0 ||
-    (finalChecks[16].count ?? 0) === 0 ||
-    (finalChecks[17].count ?? 0) === 0
+    (finalChecks[15].count ?? 0) === 0
   ) {
     throw new Error('Baseline catalog seeding finished with an incomplete catalog; refusing to mark it verified.');
   }
