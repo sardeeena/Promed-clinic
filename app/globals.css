@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+:root {
+  --font-cairo: "Cairo Variable", "Cairo", "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+  --font-jakarta: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;

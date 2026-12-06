@@ -165,7 +165,8 @@ export async function PATCH(req: NextRequest) {
         p_reason: data.cancellationReason?.trim() || 'Cancelled online by patient',
       });
       if (cancelErr) {
-        return jsonNoStore({ error: cancelErr.message }, { status: 400 });
+        console.error('Public appointment cancellation RPC failed.');
+        return jsonNoStore({ error: 'Unable to cancel this appointment online. Please contact clinic reception.' }, { status: 409 });
       }
 
       await recordAuditLog({
@@ -207,7 +208,8 @@ export async function PATCH(req: NextRequest) {
     );
 
     if (reschedErr || !resched) {
-      return jsonNoStore({ error: reschedErr?.message || 'Reschedule failed' }, { status: 409 });
+      console.error('Public appointment reschedule RPC failed.');
+      return jsonNoStore({ error: 'Unable to reschedule this appointment. Please choose another time or contact clinic reception.' }, { status: 409 });
     }
 
     const out = resched as { referenceCode: string };

@@ -18,7 +18,6 @@ function walkFiles(dir: string): string[] {
   return files;
 }
 
-
 test('public appointment lookup rejects wildcard references and hashes phone-based rate-limit keys', async () => {
   const { normalizePublicAppointmentReference, hashLookupPhone } = await import('./public-lookup');
   assert.equal(normalizePublicAppointmentReference('PRM-2027-00001'), 'PRM-2027-00001');
@@ -27,10 +26,11 @@ test('public appointment lookup rejects wildcard references and hashes phone-bas
   assert.equal(normalizePublicAppointmentReference('PRM-2027-_0001'), null);
   assert.equal(normalizePublicAppointmentReference('anything'), null);
 
-  const hash = hashLookupPhone('201001234567');
+  const hash = hashLookupPhone('201001234567', 'test-server-secret');
   assert.equal(hash.length, 64);
   assert.ok(!hash.includes('201001234567'));
-  assert.equal(hashLookupPhone('201001234567'), hash);
+  assert.equal(hashLookupPhone('201001234567', 'test-server-secret'), hash);
+  assert.notEqual(hashLookupPhone('201001234567', 'different-secret'), hash);
 });
 
 test('runtime codebase contains zero legacy SQLite or browser secret leakage', () => {
@@ -54,13 +54,14 @@ test('runtime codebase contains zero legacy SQLite or browser secret leakage', (
   }
 });
 
-test('all 8 ordered Supabase migrations and 25 Next.js API routes exist', () => {
+test('all 9 ordered Supabase migrations and 25 Next.js API routes exist', () => {
   const root = process.cwd();
   const migrations = fs
     .readdirSync(path.join(root, 'supabase/migrations'))
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(migrations.length, 8);
+  assert.equal(migrations.length, 9);
+  assert.ok(migrations.some((name) => name === '202612050009_public_booking_patient_isolation.sql'));
   assert.ok(migrations.some((name) => name === '202612050008_atomic_patient_portal_registration.sql'));
 
   const expectedRoutes = [

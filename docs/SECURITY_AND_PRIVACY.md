@@ -7,7 +7,7 @@
   - Staff can enroll and verify RFC 6238 TOTP authenticators via `/api/auth/mfa` and the Portal UI.
   - `authenticateRequest()` checks Supabase `getAuthenticatorAssuranceLevel()`: whenever a user has enrolled TOTP (`nextLevel === 'aal2'`), all protected staff/patient API routes reject `aal1` sessions until verified to `aal2`.
 - **Rate Limiting & Active Account Enforcement**:
-  - `POST /api/auth/login`, `/api/auth/bootstrap`, `/api/auth/register-patient`, and public appointment endpoints invoke `public.consume_rate_limit` (PostgreSQL row-locked counter, `service_role` only). Public appointment lookup validates exact reference-code syntax, uses equality rather than wildcard matching, applies a shared per-phone limit using a SHA-256 phone hash (never stores the raw phone in the rate-limit key), and returns only the appointment details needed to manage the booking.
+  - `POST /api/auth/login`, `/api/auth/bootstrap`, `/api/auth/register-patient`, and public appointment endpoints invoke `public.consume_rate_limit` (PostgreSQL row-locked counter, `service_role` only). Public booking and appointment lookup also enforce shared per-phone limits using HMAC-SHA-256 keyed by the server-only Supabase secret, never storing raw phone numbers or unkeyed hashes in rate-limit keys. Public appointment lookup validates exact reference-code syntax, uses equality rather than wildcard matching, applies a shared per-phone limit using an HMAC-SHA-256 phone hash keyed by the server-only Supabase secret (never stores the raw phone or a plain hash in the rate-limit key), and returns only the appointment details needed to manage the booking.
   - Deactivated accounts (`profiles.is_active = FALSE`) are blocked immediately in both `authenticateRequest()` and RLS (`internal.is_active_user()`).
 - **One-Time Bootstrap Lock**:
   - `public.claim_first_super_admin()` acquires a transaction-locked single row in `public.app_bootstrap_state` (`is_locked`), permanently blocking subsequent bootstrap attempts.
@@ -34,7 +34,7 @@
   - `clinical_encounters`, `clinical_notes`, `clinical_record_amendments`, `diagnoses`, `prescriptions`, `laboratory_orders`, `laboratory_results`: invisible to `receptionist` and `accountant`; `clinical_encounters` protected by `internal.guard_signed_encounter()` trigger once `status IN ('signed','amended')`.
   - `payments`, `refunds`, `financial_transactions`, `daily_reconciliations`, `audit_logs`: protected by `internal.block_immutable_write()` trigger against `UPDATE`/`DELETE`.
   - `profiles`: self-update policy guarded by `BEFORE UPDATE` trigger `internal.guard_profile_sensitive_columns()` preventing non-super-admins from changing `is_active`, `mfa_enforced`, or `email`.
-- **`service_role` Only Functions**: `consume_rate_limit`, `claim_first_super_admin`, `book_appointment_atomic`, `reschedule_appointment_atomic`, `cancel_appointment_atomic`, `create_invoice_atomic`, `record_payment_atomic`, `record_refund_atomic`, `close_daily_cash_atomic`.
+- **`service_role` Only Functions**: `consume_rate_limit`, `claim_first_super_admin`, `register_patient_portal_account`, `book_public_appointment_atomic`, `book_appointment_atomic`, `reschedule_appointment_atomic`, `cancel_appointment_atomic`, `create_invoice_atomic`, `record_payment_atomic`, `record_refund_atomic`, `close_daily_cash_atomic`. The public booking wrapper creates a new patient chart in the same transaction as the appointment and never uses phone-number equality to attach an anonymous visitor to an existing chart.
 
 ---
 
