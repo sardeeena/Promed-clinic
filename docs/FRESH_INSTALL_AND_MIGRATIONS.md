@@ -116,3 +116,10 @@ Do not configure a Promed remote project until its dedicated project reference a
 The initial repository commit contains `data/promed.db`, `data/promed.db-shm` and `data/promed.db-wal`. The current working tree excludes these files, but ordinary deletion does not remove historical Git blobs. A previous readiness report asserted that the files were empty of PHI/PII; that assertion has not been independently re-verified from the binary artifacts in this audit.
 
 CI ran `scripts/audit-legacy-sqlite.py` against the initial commit with full Git history available. The count-only result found 47 tables and zero rows in potentially sensitive table-name categories (patients, users, appointments, encounters, diagnoses, prescriptions, laboratory orders, invoices, payments, claims, medical attachments and audit logs). Populated catalog/configuration rows included 6 doctors and 36 doctor schedules; these identities/schedules remain unverified and must not be treated as approved clinic master data. The script copies the DB and WAL/SHM files into a temporary runner directory and emits only table names and row counts. This is a table-name/count screen, not a semantic review of arbitrary configuration fields. If sensitive data is found, assess exposure, rotate affected credentials and coordinate a Git-history purge with collaborators. Do not rewrite shared Git history without a reviewed recovery plan.
+
+
+## Public booking prerequisites
+
+The public booking, appointment lookup, cancellation, rescheduling and availability APIs fail closed when their required Supabase configuration is absent. Do not use process-memory preview bookings as evidence of a persisted appointment.
+
+A public doctor must be active, clinic-verified (`is_verified_profile = true`) and publicly listed (`is_publicly_listed = true`). Duty-physician placeholders are not bookable until clinic management has verified the clinician record. Add real doctor schedules through the approved clinic administration workflow; baseline initialization does not invent doctor shifts. Clinic opening hours are not a substitute for an approved doctor schedule.

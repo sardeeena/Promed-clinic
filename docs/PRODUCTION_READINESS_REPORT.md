@@ -124,3 +124,17 @@ Never commit real credentials or use another application's Supabase keys.
 **Remote deployment: NOT AUTHORIZED / NOT PERFORMED.**
 
 Do not describe Promed Clinics as production-ready until these gates are supported by actual test logs and the dedicated remote project has passed staging acceptance. The patient-registration endpoint currently creates Auth users with `email_confirm: true`; implement and verify an actual email/OTP confirmation flow before real patient portal use. The current terms/privacy pages and portal-access checkbox are not a substitute for clinic/legal approval of health-data processing, retention, disclosure and international-transfer notices. The sample `promedclinics.com` domain in configuration remains unconfirmed and must not be used until ownership and redirect URLs are verified.
+
+
+## 11. Public booking fail-closed safeguards (2026-12-06)
+
+The latest code-hardening branch adds the following safeguards:
+
+- Public booking, lookup, cancellation and rescheduling return HTTP 503 when the server-only Supabase configuration is unavailable. Process-memory preview bookings are no longer accepted or returned as real appointments.
+- Public availability returns HTTP 503 when public Supabase configuration is unavailable; it does not manufacture live availability from in-memory schedules.
+- A public doctor must be active, explicitly clinic-verified, and publicly listed before public availability or booking endpoints accept the doctor ID. A specialty duty placeholder with `is_verified_profile = false` cannot be booked.
+- Baseline catalog seeding now checks write errors, verifies required catalog tables before marking the seed complete, and returns a safe failure when a database operation fails.
+- Baseline initialization no longer invents weekly doctor schedules for every active doctor. Clinician schedules must be entered and approved by clinic staff; clinic opening-hour defaults remain separate from doctor appointment schedules.
+- Unit tests cover the public-booking eligibility predicate. CI must pass on the PR branch before merge.
+
+These changes do not configure or modify any remote Supabase project. Existing unverified placeholders or historical generated schedule rows are not deleted; public API guards prevent unverified profiles from being booked. A clinic administrator must review and explicitly verify real clinician profiles and schedules before appointments can be accepted.

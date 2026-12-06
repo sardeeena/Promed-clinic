@@ -8,10 +8,6 @@ import {
   getDoctorAvailableSlots,
   normalizePhoneNumber,
 } from '@/lib/domain/booking';
-import {
-  lookupPreviewAppointment,
-  updatePreviewAppointment,
-} from '@/lib/preview-booking-store';
 import { consumeRateLimit, getClientIp, handleApiError, jsonNoStore } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 
@@ -33,23 +29,10 @@ export async function GET(req: NextRequest) {
     }
 
     if (!hasSupabaseServerConfig()) {
-      const appt = lookupPreviewAppointment(ref, normPhone);
-      if (!appt) {
-        return jsonNoStore({ error: 'No matching appointment found.' }, { status: 404 });
-      }
-      return jsonNoStore({
-        referenceCode: appt.referenceCode,
-        appointmentDate: appt.appointmentDate,
-        startTime: appt.startTime,
-        endTime: appt.endTime,
-        status: appt.status,
-        doctorId: appt.doctorId,
-        doctorEn: appt.doctorEn,
-        doctorAr: appt.doctorAr,
-        specialtyEn: appt.specialtyEn,
-        specialtyAr: appt.specialtyAr,
-        previewMode: true,
-      });
+      return jsonNoStore(
+        { error: 'Appointment lookup is temporarily unavailable. Please try again later or contact clinic reception.' },
+        { status: 503 }
+      );
     }
 
     const ip = getClientIp(req);
@@ -126,17 +109,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (!hasSupabaseServerConfig()) {
-      const updated = updatePreviewAppointment({
-        referenceCode: data.referenceCode,
-        phoneNormalized: normPhone,
-        action: data.action,
-        newDate: data.newDate,
-        newStartTime: data.newStartTime,
-      });
-      if (!updated.ok) {
-        return jsonNoStore({ error: updated.error }, { status: updated.status });
-      }
-      return jsonNoStore({ ...updated.payload, previewMode: true });
+      return jsonNoStore(
+        { error: 'Appointment management is temporarily unavailable. Please try again later or contact clinic reception.' },
+        { status: 503 }
+      );
     }
 
     const ip = getClientIp(req);
