@@ -132,7 +132,7 @@ The latest code-hardening branch adds the following safeguards:
 
 - Public booking, lookup, cancellation and rescheduling return HTTP 503 when the server-only Supabase configuration is unavailable. Process-memory preview bookings are no longer accepted or returned as real appointments.
 - Public availability returns HTTP 503 unless both public and server-side Supabase configuration are present; it does not manufacture live availability from in-memory schedules or calculate slots without complete server-side booking/leave/holiday visibility.
-- A public doctor must be active, explicitly clinic-verified, and publicly listed before public availability or booking endpoints accept the doctor ID. A specialty duty placeholder with `is_verified_profile = false` cannot be booked.
+- A public doctor must be active, explicitly clinic-verified, and publicly listed before public availability or booking endpoints accept the doctor ID. Doctor cards also render a non-interactive pending-verification status instead of a misleading Book action for unverified profiles. A specialty duty placeholder with `is_verified_profile = false` cannot be booked.
 - Baseline catalog seeding now checks write errors, verifies required catalog tables before marking the seed complete, and returns a safe failure when a database operation fails.
 - Baseline initialization no longer invents weekly doctor schedules for every active doctor. Clinician schedules must be entered and approved by clinic staff; clinic opening-hour defaults remain separate from doctor appointment schedules.
 - Unit tests cover the public-booking eligibility predicate. CI must pass on the PR branch before merge.
