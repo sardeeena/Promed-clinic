@@ -63,6 +63,22 @@ test('Supabase PostgreSQL migrations 0001-0009 and seed install cleanly from scr
   assert.equal(buckets.rows.length, 5);
   assert.ok(buckets.rows.every((b) => b.public === false), 'Every storage bucket must be private');
 
+  const storagePolicies = await pg.query<{ policyname: string }>(
+    `SELECT policyname FROM pg_policies
+     WHERE schemaname = 'storage' AND tablename = 'objects'
+     ORDER BY policyname`
+  );
+  assert.deepEqual(
+    storagePolicies.rows.map((p) => p.policyname),
+    [
+      'promed_storage_objects_delete',
+      'promed_storage_objects_insert',
+      'promed_storage_objects_select',
+      'promed_storage_objects_update',
+    ],
+    'Storage object policies must be installed without modifying managed storage.buckets'
+  );
+
   const seedCounts = await pg.query<{ roles: string; perms: string; specs: string; docs: string }>(
     `SELECT
        (SELECT COUNT(*) FROM public.roles)::text AS roles,
