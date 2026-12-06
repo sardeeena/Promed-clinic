@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
         .maybeSingle());
     }
 
-    if (!isPubliclyBookableDoctor(doctor)) {
+    if (!doctor || !isPubliclyBookableDoctor(doctor)) {
       return jsonNoStore(
         { error: 'Selected doctor or specialty is unavailable or has not yet been verified by the clinic.' },
         { status: 404 }
